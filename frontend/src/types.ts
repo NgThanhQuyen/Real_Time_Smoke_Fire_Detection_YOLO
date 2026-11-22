@@ -7,6 +7,7 @@ export type User = {
   roles: Role[];
   profile: { full_name: string | null; phone: string | null; address: string | null };
   created_at: string;
+  cameras_count?: number;
 };
 
 export type JobStatus = "queued" | "processing" | "finalizing" | "completed" | "failed" | "interrupted";
@@ -83,7 +84,7 @@ export type Feedback = {
 
 export type AdminEvent = AlertEvent & {
   job_id: string | null;
-  source_type: "video" | "webcam";
+  source_type: "video" | "webcam" | "camera";
   session_id?: string | null;
   video_name: string;
   video_status: string;
@@ -269,5 +270,17 @@ export type RetrainStats = {
   kaggle_username: string;
   latest_run: RetrainRun | null;
 };
+
+export type CameraItem = {
+  id: string;
+  name: string;
+  location: string;
+  stream_url: string;
+  snapshot_url: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
 
 

@@ -146,18 +146,27 @@ def notification_text(event: AlertEvent, job: VideoJob) -> str:
     )
 
 
-def realtime_notification_text(peak_confidences: dict[int, float], is_reminder: bool = False) -> str:
+def realtime_notification_text(
+    peak_confidences: dict[int, float],
+    is_reminder: bool = False,
+    source_name: str | None = None,
+    location: str | None = None,
+) -> str:
     labels = []
     for class_id, label in ((1, "lửa"), (0, "khói")):
         if class_id in peak_confidences:
             labels.append(f"{label} ({peak_confidences[class_id]:.0%})")
     detected_at = utcnow().astimezone(VIETNAM_TIMEZONE).strftime("%d/%m/%Y %H:%M:%S")
-    heading = "NHẮC LẠI CẢNH BÁO WEBCAM" if is_reminder else "CẢNH BÁO PHÁT HIỆN LỬA/KHÓI"
+    source_label = source_name or "Webcam trực tiếp"
+    if location:
+        source_label += f" ({location})"
+    heading_target = f" TẠI {source_name.upper()}" if source_name else ""
+    heading = f"NHẮC LẠI CẢNH BÁO{heading_target}" if is_reminder else f"CẢNH BÁO PHÁT HIỆN LỬA/KHÓI{heading_target}"
     timing_note = f"Tín hiệu còn xuất hiện; hệ thống nhắc lại tối đa mỗi {int(REMINDER_INTERVAL_SECONDS)} giây.\n" if is_reminder else "Điều kiện xác nhận: ít nhất 2 dự đoán liên tiếp trong tối thiểu 0,5 giây.\n"
     time_label = "Thời điểm nhắc lại" if is_reminder else "Thời điểm xác nhận"
     return (
         f"{heading}\n"
-        "Nguồn: Webcam trực tiếp\n"
+        f"Nguồn: {source_label}\n"
         f"Mô hình nhận diện: {', '.join(labels) if labels else 'lửa/khói'}\n"
         f"{timing_note}"
         f"{time_label}: {detected_at} (giờ Việt Nam)\n"

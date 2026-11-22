@@ -26,9 +26,10 @@ Hệ thống kết hợp mạng nơ-ron tích chập phát hiện vật thể ti
 
 ### Điểm nổi bật của hệ thống:
 - ⚡ **Webcam Trực tiếp (Realtime Stream):** Truyền và suy luận luồng webcam laptop trực tiếp qua giao thức WebSocket hai chiều, hiển thị song song camera gốc và luồng có bounding box với độ trễ dưới 50ms.
-- 📹 **Phân tích Video Tải lên (Async Video Processing):** Cho phép tải lên video MP4 (tối đa 4K 60FPS) để xử lý ngầm, trích xuất khung hình có box, phân đoạn sự kiện và tua video thông minh.
+- 📹 **Camera Giám sát IP & Biến Điện thoại thành Camera (CCTV & Phone-as-Camera):** Hỗ trợ kết nối không giới hạn các Camera IP/CCTV chuyên dụng (Ezviz, Imou, Hikvision, Dahua...) và biến smartphone Android/iOS thành camera an ninh AI qua mạng Wi-Fi nội bộ. Hệ thống quét song song, cảnh báo đích danh từng khu vực (Phòng khách, Hầm giữ xe...), bảng thông số OSD Telemetry HUD, chế độ Toàn màn hình và ẩn IP bảo mật (👁️).
+- 🎞️ **Phân tích Video Tải lên (Async Video Processing):** Cho phép tải lên video MP4 (tối đa 4K 60FPS) để xử lý ngầm, trích xuất khung hình có box, phân đoạn sự kiện và tua video thông minh.
 - 📲 **Cảnh báo tức thời qua Zalo Bot:** Tự động gửi thông báo kèm ảnh minh chứng và vị trí hỏa hoạn tới Zalo của người dùng khi sự kiện cháy/khói được xác nhận bởi thuật toán theo dõi đa khung (`RealtimeEventTracker`).
-- 🤖 **Trợ lý AI PCCC & Vận hành (Flare AI Assistant):** Nhúng Chat Widget RAG (Retrieval-Augmented Generation) thông minh, phân quyền đa vai trò, tra cứu quy chuẩn PCCC (C07 Bộ Công an, 114) và cách ly lịch sử trò chuyện theo từng tài khoản.
+- 🤖 **Trợ lý AI PCCC & Vận hành (Flare AI Assistant):** Nhúng Chat Widget RAG thông minh, chú mascot ngọn lửa chuyển động có thể kéo thả di chuyển tự do trên màn hình, phân quyền đa vai trò, tra cứu quy chuẩn PCCC (C07 Bộ Công an, 114) và cách ly lịch sử trò chuyện theo từng tài khoản.
 - 🔄 **Chu trình MLOps Khép kín (Human-in-the-Loop Active Learning):** Tiếp nhận phản hồi báo sai từ người dùng, công cụ Canvas SVG vẽ lại bounding box, tự động đóng gói dữ liệu và gọi Kaggle GPU API huấn luyện bù, đồng bộ metrics và checkpoint lên DagsHub MLflow.
 - 🧪 **Bộ kiểm định đối soát Golden Test Set (3.857 ảnh):** Tự động đánh giá mô hình mới trên tập kiểm định thực tế khắt khe, đưa ra phán quyết tự động (*Improved* vs *Regressed*), hỗ trợ Kích hoạt thay thế tức thời (Zero Downtime) và Rollback 1-click.
 
@@ -40,14 +41,16 @@ Hệ thống kết hợp mạng nơ-ron tích chập phát hiện vật thể ti
 flowchart TD
     subgraph Client["🖥️ Frontend (React 19 + TypeScript + Vite)"]
         UI_User["Giao diện Người dùng (Webcam / Upload Video)"]
+        UI_Camera["Quản lý Camera IP đa khu vực (CCTV & Phone-as-Camera)"]
         UI_Ops["Dashboard Vận hành (Admin Ops)"]
         UI_Model["Canvas SVG Editor & MLOps Center (Admin Model)"]
-        Widget["Flare AI Chat Widget (Embeddable)"]
+        Widget["Flare AI Chat Widget (Embeddable, Draggable Mascot)"]
     end
 
     subgraph Server["⚙️ Backend Core (FastAPI + WebSocket)"]
-        Router["API Router (Auth / Videos / Realtime / Admin)"]
+        Router["API Router (Auth / Videos / Cameras / Realtime / Admin)"]
         Coord["Inference Coordinator (Concurrency Throttling)"]
+        CamScanner["Dịch vụ Quét luồng Camera IP (HTTP Snapshot / MJPEG)"]
         Tracker["Bộ lọc sự kiện đa khung (RealtimeEventTracker)"]
         ZaloService["Dịch vụ Zalo Bot API (Fernet Encrypted)"]
         BenchService["Dịch vụ Kiểm định Golden Test (3.857 ảnh)"]
@@ -73,11 +76,13 @@ flowchart TD
     end
 
     UI_User <-->|WebSocket Stream / REST| Router
+    UI_Camera <-->|REST API & SSE / Image Polling| Router
     UI_Ops <-->|REST API| Router
     UI_Model <-->|REST API| Router
     Widget <-->|REST /chat| RAG_API
 
     Router --> Coord --> YOLO
+    Router --> CamScanner --> YOLO
     Router --> Tracker --> ZaloService
     Router --> BenchService
     Router --> RetrainService
@@ -227,9 +232,11 @@ Hệ thống thiết lập nguyên tắc bảo mật: **Tài khoản quản tr�
 |---|:---:|:---:|:---:|:---:|
 | Tra cứu hỏi đáp an toàn PCCC & Thoát hiểm | ✅ | ✅ | ✅ | ✅ |
 | Bật webcam giám sát & Tải video phân tích | ❌ | ✅ | ✅ | ✅ |
+| Kết nối & Quản lý Camera IP đa khu vực (CCTV & Phone) | ❌ | ✅ | ❌ *(Bảo mật riêng tư)* | ❌ |
 | Kết nối Bot Zalo nhận cảnh báo tức thì | ❌ | ✅ | ✅ | ✅ |
 | Gửi phản hồi báo sai (Feedback Loop) | ❌ | ✅ | ✅ | ✅ |
 | Giám sát Feed sự kiện realtime & Bằng chứng | ❌ | ❌ | ✅ | ❌ |
+| Xem số lượng Camera liên kết của mỗi người dùng | ❌ | ❌ | ✅ | ❌ |
 | Quản lý hàng đợi video & Duyệt tài khoản | ❌ | ❌ | ✅ | ❌ |
 | Canvas SVG gán nhãn lại Bounding Box | ❌ | ❌ | ❌ | ✅ |
 | 1-Click Retrain trên Kaggle GPU API | ❌ | ❌ | ❌ | ✅ |
@@ -247,11 +254,33 @@ Hệ thống hỗ trợ gửi cảnh báo tức thì kèm ảnh minh chứng qua
 3. Chọn **Tạo Bot** và đặt tên cho Bot cảnh báo.
 4. Nhận **Bot Token** qua tin nhắn thông báo của Zalo.
 5. Gửi một tin nhắn bất kỳ cho bot vừa tạo (để backend tự động phát hiện mã cuộc trò chuyện `chat_id`).
-6. Đăng nhập website FLARE, vào mục **Hồ sơ và Zalo**, dán Bot Token vào ô nhập và nhấn **"Kết nối bot Zalo"**. Backend sẽ gửi tin nhắn thử nghiệm và chuyển trạng thái sang **ĐÃ XÁC MINH**.
+6. Đăng nhập website FLARE, vào mục **Hồ sơ và thiết bị cá nhân**, dán Bot Token vào ô nhập và nhấn **"Kết nối bot Zalo"**. Backend sẽ gửi tin nhắn thử nghiệm và chuyển trạng thái sang **ĐÃ XÁC MINH**.
 
 ---
 
-## 🔄 8. Chu trình MLOps Khép kín & Kiểm định Mô hình
+## 📹 8. Hướng dẫn kết nối Camera IP & Biến Điện thoại thành Camera
+
+Hệ thống cho phép kết nối song song nhiều Camera IP hoặc biến smartphone Android/iOS thành camera phát hiện cháy nổ từ xa:
+
+### 8.1. Biến điện thoại Android thành Camera IP
+1. Cài đặt ứng dụng miễn phí **`IP Webcam`** (tác giả *Pavel Khlebovich*) từ CH Play.
+2. Mở app, cuộn xuống dưới cùng và chọn **`Start server`**.
+3. Lấy địa chỉ IPv4 hiển thị trên màn hình (dạng `http://192.168.1.x:8080`).
+4. Trên web FLARE, vào tab **"Camera giám sát"** -> Bấm **`+ Thêm camera mới`** -> Điền Tên khu vực (ví dụ: *Phòng khách, Hầm xe...*) và dán địa chỉ IP vào để kết nối. *(Lưu ý: Điện thoại và máy tính chạy FLARE phải kết nối chung một mạng Wi-Fi LAN).*
+
+### 8.2. Biến iPhone / iPad (iOS) thành Camera IP
+1. Cài app **`IP Camera Lite`** (ShenZhen Fuvision Electronics) từ App Store.
+2. Mở app, cấp quyền truy cập Camera & Mạng cục bộ (*Local Network*), bật phát Wi-Fi streaming.
+3. Lấy đường dẫn URL hiển thị trên iPhone và dán vào hộp thoại Thêm camera của FLARE.
+
+### 8.3. Kết nối Camera IP / CCTV chuyên dụng (Ezviz, Imou, Hikvision, Dahua...)
+- **Tìm địa chỉ IP của camera:** Tra cứu trong phần *Cài đặt mạng/Thiết bị* của app quản lý camera, hoặc đăng nhập modem Wi-Fi (`192.168.1.1` - mục DHCP Client List), hoặc dùng tool dò IP chính hãng (**SADP Tool** cho Hikvision, **Config Tool** cho Dahua, hoặc app **Fing**).
+- **Định dạng kết nối:** Hỗ trợ HTTP MJPEG (`http://IP:PORT/mjpeg`), HTTP có tài khoản (`http://admin:pass@IP:8080`) hoặc chuẩn RTSP (`rtsp://admin:pass@IP:554/...`).
+- **Bảo mật quyền riêng tư:** Quản trị viên (`admin_ops`) **tuyệt đối không xem được live stream** từ camera riêng tư của người dùng, chỉ nhận ảnh bằng chứng đóng băng khi có phát hiện hỏa hoạn.
+
+---
+
+## 🔄 9. Chu trình MLOps Khép kín & Kiểm định Mô hình
 
 ```mermaid
 sequenceDiagram
@@ -284,32 +313,34 @@ sequenceDiagram
 
 ---
 
-## 🤖 9. Trợ lý Thông minh Flare AI (Local RAG Assistant)
+## 🤖 10. Trợ lý Thông minh Flare AI (Local RAG Assistant)
 
 Hệ thống được tích hợp widget trợ lý ảo hoạt động độc lập:
+- **Chú Mascot Ngọn lửa kéo thả tự do (Draggable Mascot):** Tích hợp hiệu ứng WebM mượt mà, người dùng có thể nhấn giữ chuột trái để kéo chú mascot đến bất kỳ vị trí thuận tiện nào trên màn hình; hệ thống tự động ghi nhớ tọa độ yêu thích trong `localStorage`.
 - **Khách vãng lai (`guest`):** Được tư vấn kỹ năng an toàn PCCC, hướng dẫn thoát nạn nhà cao tầng, cách dùng bình chữa cháy CO2/bột và gọi số khẩn cấp 114 theo quy chuẩn C07 Bộ Công an. Lịch sử chat được lưu tạm trên RAM, **tự động xóa trắng khi F5 hoặc Đăng xuất** để bảo vệ quyền riêng tư.
-- **Tài khoản đăng nhập (`user`, `admin_ops`, `admin_model`):** Nhận hướng dẫn riêng theo thẩm quyền, lịch sử chat được lưu trữ riêng biệt theo `userId` trong trình duyệt (`localStorage`), không bị rò rỉ giữa các tài khoản.
+- **Tài khoản đăng nhập (`user`, `admin_ops`, `admin_model`):** Nhận hướng dẫn riêng theo thẩm quyền (hướng dẫn kết nối Bot Zalo, biến điện thoại Android/iOS thành camera IP, tra cứu IP camera CCTV...), lịch sử chat được lưu trữ riêng biệt theo `userId` trong trình duyệt (`localStorage`), không bị rò rỉ giữa các tài khoản.
 - **Bảo mật phân quyền 2 lớp:**
   - *Lớp 1 (Metadata Filtering):* Lọc vector cứng tại kho vector, khách vãng lai không thể đọc tài liệu quản trị nội bộ.
   - *Lớp 2 (Persona Steering):* Tinh chỉnh phong cách trả lời thân thiện, lịch sự mời đăng nhập khi người dùng hỏi các tính năng nâng cao.
 
 ---
 
-## 🔒 10. Cam kết Bảo mật & Quyền riêng tư (Security & Privacy)
+## 🔒 11. Cam kết Bảo mật & Quyền riêng tư (Security & Privacy)
 
-- **Nguyên tắc riêng tư Webcam:** Hệ thống **tuyệt đối không ghi hình lén hoặc lưu trữ video webcam** của người dùng. Khung hình webcam chỉ được nạp lên bộ nhớ RAM để suy luận từng frame và giải phóng ngay sau đó. Chỉ ảnh tại thời điểm chốt cảnh báo cháy thật hoặc ảnh do người dùng chủ động gửi phản hồi mới được lưu trữ làm minh chứng.
+- **Nguyên tắc riêng tư Webcam & Camera IP:** Hệ thống **tuyệt đối không ghi hình lén hoặc lưu trữ luồng video trực tiếp** của người dùng. Khung hình chỉ được nạp lên bộ nhớ RAM để suy luận từng frame và giải phóng ngay sau đó. Quản trị viên vận hành (`admin_ops`) **không có quyền xem live stream** từ camera hay webcam của người dùng; chỉ ảnh chụp đóng băng tại đúng khoảnh khắc chốt cảnh báo cháy thật (kèm bounding box) mới được gửi về hệ thống để phục vụ điều phối cứu nạn khẩn cấp.
+- **Ẩn thông tin kết nối nhạy cảm:** Địa chỉ IP / URL camera trên giao diện người dùng được mã hóa hiển thị dạng bảo mật (`••••••••••••`) kèm nút con mắt (👁️) để chống nhìn trộm màn hình.
 - **Bảo mật định danh:** Mật khẩu được mã hóa an toàn bằng thuật toán `Argon2id` (chuẩn IETF kháng GPU/ASIC). Session token quản lý dạng mã băm SHA-256 trong CSDL. Bot Token Zalo của người dùng được mã hóa đối xứng bằng thuật toán `Fernet (AES-128-CBC)`.
 - **An toàn tài khoản quản trị:** Không có API đăng ký tài khoản Admin qua giao diện web. Mọi thao tác cấp quyền quản trị đều bắt buộc thực hiện có xác thực qua CLI máy chủ.
 
 ---
 
-## 📂 11. Cấu trúc thư mục dự án
+## 📂 12. Cấu trúc thư mục dự án
 
 ```text
 Real_Time_Smoke_Fire_Detection_YOLO/
 ├── backend/
 │   ├── app/
-│   │   ├── api/                 # Endpoints REST API & WebSocket (admin, user, realtime, auth)
+│   │   ├── api/                 # Endpoints REST API & WebSocket (admin, user, cameras, realtime, auth)
 │   │   ├── inference/           # Thuật toán làm mịn box, theo dõi sự kiện đa khung và điều phối model
 │   │   ├── benchmark_service.py # Dịch vụ kiểm định đối soát trên Golden Test Set (3.857 ảnh)
 │   │   ├── mlflow_service.py    # Dịch vụ kết nối DagsHub MLflow Model Registry
@@ -321,10 +352,11 @@ Real_Time_Smoke_Fire_Detection_YOLO/
 │   │   ├── models.py            # SQLAlchemy Database Models
 │   │   ├── security.py          # Module mã hóa Argon2id & Fernet
 │   │   └── zalo.py              # Tích hợp Zalo Bot Notification API
-│   ├── tests/                   # Bộ kiểm thử tự động pytest (benchmark, retrain, auth, lifecycle)
+│   ├── tests/                   # Bộ kiểm thử tự động pytest (cameras, benchmark, retrain, auth)
 │   └── requirements.txt         # Danh mục thư viện Python backend
 ├── frontend/
 │   ├── public/
+│   │   ├── mascot_flare.webm    # Mascot hoạt hình định dạng WebM trong suốt
 │   │   └── widget.js            # Bundle widget trợ lý ảo Flare AI (Local RAG)
 │   ├── src/
 │   │   ├── AnnotationEditor.tsx # Canvas SVG gán nhãn và chỉnh sửa Bounding Box
@@ -348,8 +380,8 @@ Real_Time_Smoke_Fire_Detection_YOLO/
 
 ---
 
-## 📜 12. Giấy phép & Tác giả
+## 📜 13. Giấy phép & Tác giả
 
 - **Đồ án Khóa luận tốt nghiệp:** Hệ thống phát hiện hỏa hoạn thời gian thực bằng YOLO11 kết hợp MLOps và Trợ lý AI PCCC (Real-Time Smoke & Fire Detection System).
-- **Tác giả:** Nguyễn Thanh Quyến (`quyen123`)
+- **Tác giả:** Nguyễn Thanh Quyền (`quyen123`)
 - **Giấy phép:** [MIT License](LICENSE)

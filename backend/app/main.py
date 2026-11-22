@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from .api.admin import model_admin, ops
 from .api.auth import router as auth_router
+from .api.cameras import router as cameras_router
 from .api.realtime import router as realtime_router
 from .api.user import router as user_router
 from .bootstrap import initialize_database
@@ -68,6 +69,7 @@ async def check_origin(request: Request, call_next):
 
 app.include_router(auth_router)
 app.include_router(user_router)
+app.include_router(cameras_router)
 app.include_router(realtime_router)
 app.include_router(ops)
 app.include_router(model_admin)

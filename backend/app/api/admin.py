@@ -21,6 +21,7 @@ from ..media import stream_video
 from ..models import (
     AlertEvent,
     AuditLog,
+    Camera,
     Detection,
     EventEvidence,
     Feedback,
@@ -147,12 +148,19 @@ def list_events(
             ).order_by(RealtimeNotificationLog.created_at.desc()).limit(1)
         )
         profile = user.profile
+        camera = db.get(Camera, session.id)
+        if camera:
+            source_type = "camera"
+            video_name = f"Camera · {camera.name} ({camera.location or 'Chưa đặt vị trí'})"
+        else:
+            source_type = "webcam"
+            video_name = f"Webcam · phiên {session.id[:8]}"
         items.append({
             **realtime_event_data(event, evidence),
-            "source_type": "webcam",
+            "source_type": source_type,
             "job_id": None,
             "session_id": session.id,
-            "video_name": f"Webcam · phiên {session.id[:8]}",
+            "video_name": video_name,
             "video_status": session.status,
             "user_id": user.id,
             "username": user.username,

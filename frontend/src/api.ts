@@ -32,8 +32,20 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     }
     throw new ApiError(message, response.status);
   }
-  if (response.headers.get("content-type")?.includes("application/json")) {
-    return (await response.json()) as T;
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    const text = await response.text();
+    if (!text || !text.trim()) {
+      return undefined as T;
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return undefined as T;
+    }
   }
   return response as T;
 }

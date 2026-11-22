@@ -108,4 +108,30 @@ class RetrainTriggerInput(BaseModel):
     epochs: int = Field(default=25, ge=5, le=100)
 
 
+class CameraCreateInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    location: str | None = Field(default=None, max_length=200)
+    stream_url: str = Field(min_length=5, max_length=500)
+    snapshot_url: str | None = Field(default=None, max_length=500)
+    enabled: bool = True
+
+    @field_validator("name", "location", "stream_url", "snapshot_url")
+    @classmethod
+    def clean_strings(cls, v: str | None) -> str | None:
+        return v.strip() if v else None
+
+
+class CameraUpdateInput(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    location: str | None = Field(default=None, max_length=200)
+    stream_url: str | None = Field(default=None, min_length=5, max_length=500)
+    snapshot_url: str | None = Field(default=None, max_length=500)
+    enabled: bool | None = None
+
+    @field_validator("name", "location", "stream_url", "snapshot_url")
+    @classmethod
+    def clean_strings(cls, v: str | None) -> str | None:
+        return v.strip() if v else None
+
+
 

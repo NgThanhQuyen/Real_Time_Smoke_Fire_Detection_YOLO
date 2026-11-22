@@ -28,6 +28,18 @@ AGENTS.md
 codex.md
 PROJECT_CONTEXT.md
 docs/
+*_NOTES.md
+*_SUMMARY.md
+PERSONAL_*.md
+TODO.md
+notes.md
+
+# Báo cáo cá nhân & Tài liệu văn phòng
+reports/
+*.pptx
+*.docx
+*.xlsx
+*.pdf
 
 # Build outputs, temp & caches
 __pycache__/
@@ -41,6 +53,7 @@ frontend/vite.config.d.ts
 tmp/
 temp/
 Ultralytics/
+runs/
 reports/.build/
 *.zip
 

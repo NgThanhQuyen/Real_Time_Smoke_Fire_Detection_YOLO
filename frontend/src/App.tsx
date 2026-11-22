@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, className, formatDate, formatVideoTime, json } from "./api";
 import AnnotationEditor from "./AnnotationEditor";
 import type { AnnotationBox } from "./AnnotationEditor";
-import type { AdminEvent, AdminJob, BenchmarkComparison, BenchmarkRun, DatasetStatus, DetectedFrame, Detection, Feedback, MlflowRun, MlflowStatus, ModelVersion, Profile, RealtimeSession, RetrainRun, RetrainStats, User, VideoJob } from "./types";
+import type { AdminEvent, AdminJob, BenchmarkComparison, BenchmarkRun, CameraItem, DatasetStatus, DetectedFrame, Detection, Feedback, MlflowRun, MlflowStatus, ModelVersion, Profile, RealtimeSession, RetrainRun, RetrainStats, User, VideoJob } from "./types";
 
 declare global {
   interface Window {
@@ -19,7 +19,7 @@ declare global {
   }
 }
 
-type Area = "videos" | "realtime" | "profile" | "events" | "jobs" | "accounts" | "versions" | "reviews" | "candidates";
+type Area = "videos" | "realtime" | "cameras" | "profile" | "events" | "jobs" | "accounts" | "versions" | "reviews" | "candidates";
 
 function homeArea(user: User): Area {
   return user.roles.includes("admin_ops") ? "events" : user.roles.includes("admin_model") ? "reviews" : "videos";
@@ -29,9 +29,15 @@ function Brand() {
   return (
     <div className="brand" aria-label="FLARE - Fire Location And Recognition Engine">
       <div className="brand-icon-wrap" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
-        </svg>
+        <video
+          src="/mascot_flare.webm"
+          autoPlay
+          loop
+          muted
+          playsInline
+          className="brand-mascot-video"
+          aria-label="FLARE Mascot"
+        />
       </div>
       <div className="brand-text">
         <strong className="brand-name">FLARE</strong>
@@ -1116,6 +1122,984 @@ function RealtimeView() {
   </div>;
 }
 
+type CameraScanDetection = {
+  class_id: number;
+  confidence: number;
+  xyxy: [number, number, number, number];
+};
+
+type CameraScanResult = {
+  ok: boolean;
+  camera_id: string;
+  camera_name: string;
+  width: number;
+  height: number;
+  detections: CameraScanDetection[];
+  has_fire: boolean;
+  has_smoke: boolean;
+  alert_triggered: boolean;
+  zalo_delivered: boolean;
+  latency_ms: number;
+  fetch_ms: number;
+  timestamp: string;
+};
+
+type CameraTestResult = {
+  ok: boolean;
+  latency_ms?: number | null;
+  resolution?: string;
+  message?: string;
+  error?: string;
+};
+
+function CameraCard({
+  camera,
+  isScanning,
+  onToggleScan,
+  onEdit,
+  onDelete,
+  onFireStatusChange,
+}: {
+  camera: CameraItem;
+  isScanning: boolean;
+  onToggleScan: (id: string) => void;
+  onEdit: (camera: CameraItem) => void;
+  onDelete: (id: string) => void;
+  onFireStatusChange: (id: string, hasFire: boolean, name: string) => void;
+}) {
+  const [useProxy, setUseProxy] = useState(false);
+  const [streamError, setStreamError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [lastResult, setLastResult] = useState<CameraScanResult | null>(null);
+  const [scanError, setScanError] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<CameraTestResult | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showHud, setShowHud] = useState(true);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const isScanningRef = useRef(isScanning);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    function onFsChange() {
+      setIsFullscreen(document.fullscreenElement === feedContainerRef.current);
+    }
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  function toggleFullscreen() {
+    if (!feedContainerRef.current) return;
+    if (!document.fullscreenElement) {
+      feedContainerRef.current.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  useEffect(() => {
+    isScanningRef.current = isScanning;
+    if (!isScanning) {
+      setLastResult(null);
+      setScanError("");
+      onFireStatusChange(camera.id, false, camera.name);
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext("2d");
+        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+  }, [isScanning, camera.id, camera.name]);
+
+  function renderBoxes(result: CameraScanResult) {
+    const canvas = canvasRef.current;
+    const img = imgRef.current;
+    if (!canvas || !img) return;
+
+    const rect = img.getBoundingClientRect();
+    const displayW = Math.round(rect.width);
+    const displayH = Math.round(rect.height);
+
+    if (displayW <= 0 || displayH <= 0) return;
+
+    if (canvas.width !== displayW || canvas.height !== displayH) {
+      canvas.width = displayW;
+      canvas.height = displayH;
+    }
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, displayW, displayH);
+
+    const scaleX = displayW / (result.width || displayW);
+    const scaleY = displayH / (result.height || displayH);
+
+    for (const det of result.detections) {
+      const [x1_raw, y1_raw, x2_raw, y2_raw] = det.xyxy;
+      const x1 = Math.max(0, x1_raw * scaleX);
+      const y1 = Math.max(0, y1_raw * scaleY);
+      const x2 = Math.min(displayW, x2_raw * scaleX);
+      const y2 = Math.min(displayH, y2_raw * scaleY);
+      const w = Math.max(2, x2 - x1);
+      const h = Math.max(2, y2 - y1);
+
+      const isFire = det.class_id === 1;
+      const color = isFire ? "#ff4a1f" : "#38bdf8";
+      const bgFill = isFire ? "rgba(255, 74, 31, 0.18)" : "rgba(56, 189, 248, 0.18)";
+      const label = `${isFire ? "Lửa" : "Khói"} ${Math.round(det.confidence * 100)}%`;
+
+      ctx.fillStyle = bgFill;
+      ctx.fillRect(x1, y1, w, h);
+
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = color;
+      ctx.strokeRect(x1, y1, w, h);
+
+      const cornerLen = Math.min(14, w * 0.25, h * 0.25);
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 + cornerLen);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x1 + cornerLen, y1);
+      ctx.moveTo(x2 - cornerLen, y1);
+      ctx.lineTo(x2, y1);
+      ctx.lineTo(x2, y1 + cornerLen);
+      ctx.moveTo(x1, y2 - cornerLen);
+      ctx.lineTo(x1, y2);
+      ctx.lineTo(x1 + cornerLen, y2);
+      ctx.moveTo(x2 - cornerLen, y2);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2 - cornerLen, y2);
+      ctx.stroke();
+
+      ctx.font = "bold 12px Inter, Arial, sans-serif";
+      const textMetrics = ctx.measureText(label);
+      const badgeW = textMetrics.width + 12;
+      const badgeH = 20;
+      const badgeY = Math.max(0, y1 - badgeH - 3);
+
+      ctx.fillStyle = color;
+      if (typeof (ctx as any).roundRect === "function") {
+        (ctx as any).roundRect(x1, badgeY, badgeW, badgeH, 4);
+      } else {
+        ctx.rect(x1, badgeY, badgeW, badgeH);
+      }
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x1 + 6, badgeY + badgeH / 2);
+    }
+  }
+
+  useEffect(() => {
+    if (!isScanning || !camera.enabled) return;
+
+    let timerId: number | null = null;
+    let active = true;
+
+    async function executeScan() {
+      if (!active || !isScanningRef.current || busyRef.current) return;
+      busyRef.current = true;
+      try {
+        const result = await api<CameraScanResult>(`/api/cameras/${camera.id}/scan`, { method: "POST" });
+        if (!active) return;
+        setLastResult(result);
+        setScanError("");
+        renderBoxes(result);
+        onFireStatusChange(camera.id, result.has_fire, camera.name);
+      } catch (reason) {
+        if (!active) return;
+        const msg = reason instanceof Error ? reason.message : "Lỗi quét camera";
+        setScanError(msg);
+        onFireStatusChange(camera.id, false, camera.name);
+      } finally {
+        busyRef.current = false;
+        if (active && isScanningRef.current) {
+          timerId = window.setTimeout(executeScan, 650);
+        }
+      }
+    }
+
+    void executeScan();
+
+    return () => {
+      active = false;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [isScanning, camera.id, camera.enabled, camera.name]);
+
+  async function handleTestConnection() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api<CameraTestResult>(`/api/cameras/${camera.id}/test`, { method: "POST" });
+      setTestResult(res);
+    } catch (err) {
+      setTestResult({ ok: false, error: err instanceof Error ? err.message : "Lỗi kết nối" });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const streamSrc = useProxy
+    ? `/api/cameras/${camera.id}/stream?_k=${reloadKey}`
+    : `${camera.stream_url}`;
+
+  const hasFire = Boolean(lastResult?.has_fire);
+  const hasSmoke = Boolean(lastResult?.has_smoke);
+
+  return (
+    <div className={`camera-card ${hasFire ? "alert-fire" : hasSmoke ? "alert-smoke" : ""}`}>
+      <div className="camera-card-header">
+        <div className="camera-card-title">
+          <div className="camera-name-row">
+            <span className={`camera-status-dot ${isScanning ? "scanning" : camera.enabled ? "online" : "disabled"}`} />
+            <h3>{camera.name}</h3>
+          </div>
+          <span className="camera-location-badge">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            {camera.location || "Chưa đặt vị trí"}
+          </span>
+        </div>
+
+        <div className="camera-card-top-actions">
+          <button
+            type="button"
+            className={`card-action-icon-btn ${showHud ? "active" : ""}`}
+            onClick={() => setShowHud(!showHud)}
+            title={showHud ? "Ẩn chỉ số OSD Telemetry" : "Hiện chỉ số OSD Telemetry"}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+              <line x1="8" y1="21" x2="16" y2="21" />
+              <line x1="12" y1="17" x2="12" y2="21" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="card-action-icon-btn"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? "Thoát toàn màn hình (ESC)" : "Xem toàn màn hình"}
+          >
+            {isFullscreen ? (
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            className="card-action-icon-btn"
+            onClick={handleTestConnection}
+            title="Kiểm tra kết nối và độ trễ"
+            disabled={testing}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+              <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+              <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+              <line x1="12" y1="20" x2="12.01" y2="20" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="card-action-icon-btn"
+            onClick={() => onEdit(camera)}
+            title="Chỉnh sửa camera"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="card-action-icon-btn danger"
+            onClick={() => onDelete(camera.id)}
+            title="Xóa camera này"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {hasFire && (
+        <div className="camera-detection-banner fire">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M12 2c1.1 0 2 .9 2 2v1.1C17.6 6.3 20 9.9 20 14c0 4.4-3.6 8-8 8s-8-3.6-8-8c0-4.1 2.4-7.7 6-8.9V4c0-1.1.9-2 2-2z"/>
+          </svg>
+          <strong>CẢNH BÁO: PHÁT HIỆN LỬA!</strong>
+          {lastResult?.zalo_delivered && <span className="zalo-tag">Đã báo Zalo</span>}
+        </div>
+      )}
+      {!hasFire && hasSmoke && (
+        <div className="camera-detection-banner smoke">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M23 12a11 11 0 1 1-22 0 11 11 0 0 1 22 0Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <strong>CẢNH BÁO: PHÁT HIỆN KHÓI!</strong>
+          {lastResult?.zalo_delivered && <span className="zalo-tag">Đã báo Zalo</span>}
+        </div>
+      )}
+
+      <div ref={feedContainerRef} className={`camera-feed-container ${isFullscreen ? "is-fullscreen" : ""}`}>
+        {!streamError ? (
+          <img
+            key={`${streamSrc}-${reloadKey}`}
+            ref={imgRef}
+            src={streamSrc}
+            alt={`Luồng trực tiếp ${camera.name}`}
+            className="camera-video-stream"
+            crossOrigin="anonymous"
+            onError={() => {
+              if (!useProxy) {
+                setUseProxy(true);
+              } else {
+                setStreamError(true);
+              }
+            }}
+          />
+        ) : (
+          <div className="camera-stream-error">
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <line x1="1" y1="1" x2="23" y2="23" />
+              <path d="M21 21H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3m3-3h6l2 3h4a2 2 0 0 1 2 2v9.34m-7.72-2.06a4 4 0 1 1-5.56-5.56" />
+            </svg>
+            <p className="error-title">Mất kết nối tới luồng camera</p>
+            <p className="error-desc">Kiểm tra app IP Webcam trên điện thoại đang mở và cùng mạng Wi-Fi.</p>
+            <button
+              type="button"
+              className="button secondary small-btn"
+              onClick={() => {
+                setStreamError(false);
+                setReloadKey((k) => k + 1);
+              }}
+            >
+              Thử kết nối lại
+            </button>
+          </div>
+        )}
+
+        <canvas ref={canvasRef} className="camera-canvas-overlay" />
+
+        {showHud && (
+          <div className="camera-hud-overlay">
+            <div className="hud-badge live">
+              <span className="hud-dot" />
+              <span>CCTV LIVE</span>
+            </div>
+            {isScanning && (
+              <div className={`hud-badge ${hasFire ? "hud-fire" : hasSmoke ? "hud-smoke" : "hud-safe"}`}>
+                {hasFire ? "CẢNH BÁO LỬA" : hasSmoke ? "CẢNH BÁO KHÓI" : "AI GIÁM SÁT AN TOÀN"}
+              </div>
+            )}
+            {lastResult && isScanning && (
+              <div className="hud-badge telemetry">
+                <span>Trễ AI: {lastResult.latency_ms}ms</span>
+                <span>{lastResult.width}×{lastResult.height}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {showHud && (
+          <div className="camera-osd-telemetry">
+            <div className="osd-line"><span>MODEL:</span> <strong>YOLOv11n Fire/Smoke</strong></div>
+            <div className="osd-line"><span>CONF:</span> <strong>≥0.25 (IoU 0.45)</strong></div>
+            {lastResult && (
+              <>
+                <div className="osd-line"><span>LATENCY:</span> <strong>{lastResult.latency_ms} ms</strong></div>
+                <div className="osd-line">
+                  <span>PHÁT HIỆN:</span> <strong>{lastResult.detections.length} mục (Lửa: {lastResult.detections.filter(d => d.class_id === 1).length}, Khói: {lastResult.detections.filter(d => d.class_id === 0).length})</strong>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {isFullscreen && (
+          <button
+            type="button"
+            className="hud-fs-exit-btn"
+            onClick={toggleFullscreen}
+            title="Thoát toàn màn hình (phím ESC)"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+            <span>Thoát toàn màn hình</span>
+          </button>
+        )}
+      </div>
+
+      {testResult && (
+        <div className={`camera-test-badge ${testResult.ok ? "success" : "error"}`}>
+          {testResult.ok ? (
+            <span>Kết nối tốt ({testResult.latency_ms} ms, {testResult.resolution})</span>
+          ) : (
+            <span>{testResult.error || "Không thể kết nối tới IP này"}</span>
+          )}
+          <button type="button" className="close-test-btn" onClick={() => setTestResult(null)}>×</button>
+        </div>
+      )}
+
+      {scanError && isScanning && (
+        <div className="camera-scan-error-badge">
+          <span>{scanError}</span>
+        </div>
+      )}
+
+      <div className="camera-card-footer">
+        <div className="footer-left">
+          <span className="camera-url-hint" title={camera.stream_url}>
+            {camera.stream_url.replace(/^https?:\/\//, "")}
+          </span>
+          {useProxy && <span className="proxy-tag" title="Đang truyền qua máy chủ FLARE Proxy">Proxy</span>}
+        </div>
+        <div className="footer-right">
+          <button
+            type="button"
+            className={`button ${isScanning ? "secondary" : "primary"} small-btn`}
+            onClick={() => onToggleScan(camera.id)}
+            disabled={!camera.enabled}
+          >
+            {isScanning ? (
+              <>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                  <rect x="6" y="4" width="4" height="16" rx="1" />
+                  <rect x="14" y="4" width="4" height="16" rx="1" />
+                </svg>
+                <span>Dừng quét AI</span>
+              </>
+            ) : (
+              <>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                <span>Bật quét AI</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CameraModal({
+  camera,
+  onClose,
+  onSave,
+}: {
+  camera: CameraItem | null;
+  onClose: () => void;
+  onSave: (data: { name: string; location: string; stream_url: string; enabled: boolean }) => Promise<void>;
+}) {
+  const isEditing = Boolean(camera && camera.id);
+  const [name, setName] = useState(camera?.name || "");
+  const [location, setLocation] = useState(camera?.location || "");
+  const [streamUrl, setStreamUrl] = useState(camera?.stream_url || "");
+  const [enabled, setEnabled] = useState(camera?.enabled ?? true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const namePresets = ["Camera Phòng khách", "Camera Hầm gửi xe", "Camera Khu vực Bếp", "Camera Kho hàng", "Camera Sân thượng"];
+  const locationPresets = ["Tầng trệt - Cửa chính", "Tầng 1 - Phòng khách", "Bãi xe B1", "Khu chế biến Bếp", "Hành lang thoát hiểm"];
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) {
+      setError("Vui lòng nhập tên camera.");
+      return;
+    }
+    if (!streamUrl.trim()) {
+      setError("Vui lòng nhập địa chỉ IP hoặc Stream URL.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave({
+        name: name.trim(),
+        location: location.trim(),
+        stream_url: streamUrl.trim(),
+        enabled,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi lưu camera");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <section className="modal camera-form-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <p className="eyebrow">Quản lý thiết bị</p>
+            <h2>{isEditing ? `Chỉnh sửa: ${camera?.name}` : "Thêm camera giám sát mới"}</h2>
+          </div>
+          <button type="button" className="text-button" onClick={onClose}>
+            Đóng
+          </button>
+        </div>
+
+        {error && <div className="notice error">{error}</div>}
+
+        <form className="stack-form" onSubmit={handleSubmit}>
+          <label>
+            Tên camera <span className="req">*</span>
+            <input
+              type="text"
+              placeholder="vd: Camera Phòng khách, Hầm giữ xe..."
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={100}
+              required
+            />
+          </label>
+          <div className="modal-presets-row">
+            <span className="preset-label">Gợi ý tên:</span>
+            {namePresets.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="preset-chip"
+                onClick={() => setName(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <label>
+            Vị trí lắp đặt
+            <input
+              type="text"
+              placeholder="vd: Tầng 1, Tầng hầm B1, Kho nguyên liệu..."
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              maxLength={150}
+            />
+          </label>
+          <div className="modal-presets-row">
+            <span className="preset-label">Gợi ý vị trí:</span>
+            {locationPresets.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="preset-chip"
+                onClick={() => setLocation(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <label>
+            Địa chỉ IP hoặc Stream URL <span className="req">*</span>
+            <input
+              type="text"
+              placeholder="vd: http://192.168.1.100:8080"
+              value={streamUrl}
+              onChange={(e) => setStreamUrl(e.target.value)}
+              maxLength={255}
+              required
+            />
+          </label>
+          <p className="small muted">
+            Nhập địa chỉ IPv4 hiển thị trên ứng dụng <strong>IP Webcam</strong> (ví dụ: <code>http://192.168.1.100:8080</code>) hoặc URL RTSP/HTTP của camera. Thiết bị camera và máy tính cần kết nối chung một mạng Wi-Fi hoặc mạng nội bộ (LAN). Hệ thống sẽ tự động liên kết luồng trực tiếp và chụp ảnh phục vụ nhận diện AI.
+          </p>
+
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            <span>Kích hoạt camera này để sẵn sàng phân tích AI</span>
+          </label>
+
+          <div className="modal-actions-bar">
+            <button type="button" className="button secondary" onClick={onClose} disabled={saving}>
+              Hủy
+            </button>
+            <button type="submit" className="button primary" disabled={saving}>
+              {saving ? "Đang lưu..." : isEditing ? "Cập nhật camera" : "Tạo camera mới"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function CamerasView() {
+  const [cameras, setCameras] = useState<CameraItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [scanningMap, setScanningMap] = useState<Record<string, boolean>>({});
+  const [fireMap, setFireMap] = useState<Record<string, { hasFire: boolean; name: string }>>({});
+  const [isMuted, setIsMuted] = useState(false);
+  const [modalCamera, setModalCamera] = useState<CameraItem | null | "new">(null);
+  const notice = useMessage();
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const alarmIntervalRef = useRef<number | null>(null);
+
+  const activeFireList = Object.entries(fireMap)
+    .filter(([_, val]) => val.hasFire)
+    .map(([id, val]) => ({ id, name: val.name }));
+  const hasActiveFire = activeFireList.length > 0;
+
+  useEffect(() => {
+    if (hasActiveFire && !isMuted) {
+      if (!alarmIntervalRef.current) {
+        const playTone = () => {
+          try {
+            const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+            if (!AudioCtx) return;
+            if (!audioCtxRef.current) {
+              audioCtxRef.current = new AudioCtx();
+            }
+            const ctx = audioCtxRef.current;
+            if (ctx.state === "suspended") void ctx.resume();
+
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sawtooth";
+            gain.gain.setValueAtTime(0.12, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+
+            osc.frequency.setValueAtTime(800, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(1400, ctx.currentTime + 0.22);
+            osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.45);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.45);
+          } catch {}
+        };
+
+        playTone();
+        alarmIntervalRef.current = window.setInterval(playTone, 500);
+      }
+    } else {
+      if (alarmIntervalRef.current) {
+        window.clearInterval(alarmIntervalRef.current);
+        alarmIntervalRef.current = null;
+      }
+    }
+
+    return () => {
+      if (alarmIntervalRef.current) {
+        window.clearInterval(alarmIntervalRef.current);
+        alarmIntervalRef.current = null;
+      }
+    };
+  }, [hasActiveFire, isMuted]);
+
+  async function refreshCameras() {
+    try {
+      const list = await api<CameraItem[]>("/api/cameras");
+      setCameras(list);
+    } catch (err) {
+      notice.fail(err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshCameras();
+  }, []);
+
+  function handleToggleScan(id: string) {
+    setScanningMap((prev) => ({
+      ...prev,
+      [id]: !prev[id],
+    }));
+  }
+
+  function handleStartAll() {
+    const next: Record<string, boolean> = {};
+    for (const c of cameras) {
+      if (c.enabled) next[c.id] = true;
+    }
+    setScanningMap(next);
+  }
+
+  function handleStopAll() {
+    setScanningMap({});
+    setFireMap({});
+  }
+
+  function handleFireStatusChange(id: string, hasFire: boolean, name: string) {
+    setFireMap((prev) => {
+      if (prev[id]?.hasFire === hasFire && prev[id]?.name === name) return prev;
+      return {
+        ...prev,
+        [id]: { hasFire, name },
+      };
+    });
+  }
+
+  async function handleDeleteCamera(id: string) {
+    const cam = cameras.find((c) => c.id === id);
+    if (!window.confirm(`Xóa camera "${cam?.name || id}" khỏi hệ thống giám sát?`)) return;
+    try {
+      await api(`/api/cameras/${id}`, { method: "DELETE" });
+      setCameras((prev) => prev.filter((c) => c.id !== id));
+      setScanningMap((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setFireMap((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      notice.success("Đã xóa camera thành công.");
+    } catch (err) {
+      notice.fail(err);
+    }
+  }
+
+  async function handleSaveCamera(data: { name: string; location: string; stream_url: string; enabled: boolean }) {
+    if (modalCamera && modalCamera !== "new") {
+      const updated = await api<CameraItem>(`/api/cameras/${modalCamera.id}`, json("PATCH", data));
+      setCameras((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      notice.success(`Đã cập nhật camera "${updated.name}".`);
+    } else {
+      const created = await api<CameraItem>("/api/cameras", json("POST", data));
+      setCameras((prev) => [created, ...prev]);
+      notice.success(`Đã thêm camera "${created.name}".`);
+    }
+  }
+
+  const activeScanningCount = Object.values(scanningMap).filter(Boolean).length;
+
+  return (
+    <div className="page cameras-view-page">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">Không gian người dùng</p>
+          <h1>Camera giám sát (CCTV / IP Camera)</h1>
+          <p className="muted">
+            Kết nối điện thoại Android chạy IP Webcam hoặc camera an ninh để giám sát đa góc. Hệ thống tự động suy luận YOLOv11 và gửi tin nhắn cảnh báo vị trí chính xác qua Bot Zalo.
+          </p>
+        </div>
+        <div className="cameras-header-controls">
+          <button
+            type="button"
+            className={`button ${isMuted ? "secondary" : "danger-subtle"} small-btn`}
+            onClick={() => setIsMuted((m) => !m)}
+            title={isMuted ? "Bật âm thanh còi báo động" : "Tắt âm thanh còi báo động"}
+          >
+            {isMuted ? (
+              <>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="1" y1="1" x2="23" y2="23" />
+                  <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
+                  <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="8" y1="23" x2="16" y2="23" />
+                </svg>
+                <span>Còi: Đã tắt</span>
+              </>
+            ) : (
+              <>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />
+                </svg>
+                <span>Còi: Sẵn sàng</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => setModalCamera("new")}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>Thêm camera mới</span>
+          </button>
+        </div>
+      </div>
+
+      <Notice message={notice.message} error={notice.error} />
+
+      {hasActiveFire && (
+        <div className="camera-global-fire-alert" role="alert">
+          <div className="alert-left">
+            <span className="alarm-flashing-icon">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+                <path d="M12 2c1.1 0 2 .9 2 2v1.1C17.6 6.3 20 9.9 20 14c0 4.4-3.6 8-8 8s-8-3.6-8-8c0-4.1 2.4-7.7 6-8.9V4c0-1.1.9-2 2-2z"/>
+              </svg>
+            </span>
+            <div>
+              <h3>BÁO ĐỘNG HỎA HOẠN: PHÁT HIỆN LỬA!</h3>
+              <p>
+                Phát hiện ngọn lửa tại: <strong>{activeFireList.map((f) => f.name).join(", ")}</strong>. Đang kích hoạt còi báo và tự động gửi tin nhắn vị trí qua Bot Zalo!
+              </p>
+            </div>
+          </div>
+          <div className="alert-right">
+            <button
+              type="button"
+              className="button danger-btn"
+              onClick={() => setIsMuted((m) => !m)}
+            >
+              {isMuted ? "Bật lại còi báo" : "Tắt còi báo"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="cameras-stats-bar">
+        <div className="stats-group">
+          <div className="stat-pill">
+            <span className="stat-label">Tổng camera:</span>
+            <strong>{cameras.length}</strong>
+          </div>
+          <div className="stat-pill">
+            <span className="stat-label">Đang quét AI:</span>
+            <strong className={activeScanningCount > 0 ? "highlight-active" : ""}>
+              {activeScanningCount}
+            </strong>
+          </div>
+          <div className="stat-pill">
+            <span className="stat-label">Trạng thái:</span>
+            <span className={`status-pill ${hasActiveFire ? "danger" : "safe"}`}>
+              {hasActiveFire ? "Có nguy cơ cháy!" : "Hệ thống an toàn"}
+            </span>
+          </div>
+        </div>
+
+        {cameras.length > 0 && (
+          <div className="bulk-actions">
+            <button
+              type="button"
+              className="button secondary small-btn"
+              onClick={handleStartAll}
+              disabled={activeScanningCount === cameras.filter((c) => c.enabled).length}
+            >
+              Quét tất cả
+            </button>
+            <button
+              type="button"
+              className="button secondary small-btn"
+              onClick={handleStopAll}
+              disabled={activeScanningCount === 0}
+            >
+              Dừng tất cả
+            </button>
+          </div>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="cameras-loading">
+          <div className="pulse-spinner" />
+          <p>Đang tải danh sách camera giám sát...</p>
+        </div>
+      ) : cameras.length === 0 ? (
+        <div className="cameras-empty-guide">
+          <div className="empty-guide-icon">
+            <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+              <line x1="8" y1="21" x2="16" y2="21" />
+              <line x1="12" y1="17" x2="12" y2="21" />
+              <path d="M12 7v4" />
+              <circle cx="12" cy="13" r="0.5" fill="currentColor" />
+            </svg>
+          </div>
+          <h2>Hỗ trợ cả Camera IP / CCTV lẫn Điện thoại làm camera</h2>
+          <p className="empty-guide-sub">
+            Hệ thống FLARE cho phép giám sát thông qua Camera IP chuyên dụng có sẵn hoặc tận dụng điện thoại Android làm mắt đọc AI:
+          </p>
+
+          <div className="guide-steps-grid">
+            <div className="guide-step-card">
+              <span className="step-badge">1</span>
+              <h4>Cách 1: Camera IP / CCTV</h4>
+              <p>Lấy địa chỉ IP hoặc Stream URL (RTSP / HTTP) trong trang quản trị hoặc ứng dụng của camera trong mạng LAN (ví dụ: <code>http://192.168.1.100:8080</code>).</p>
+            </div>
+            <div className="guide-step-card">
+              <span className="step-badge">2</span>
+              <h4>Cách 2: Điện thoại làm camera</h4>
+              <p>Mở ứng dụng <strong>IP Webcam</strong> trên Android, kéo xuống chọn <strong>Start server</strong> để lấy địa chỉ IPv4 hiển thị trên màn hình.</p>
+            </div>
+            <div className="guide-step-card">
+              <span className="step-badge">3</span>
+              <h4>Kết nối vào FLARE</h4>
+              <p>Bấm nút <strong>"+ Thêm camera mới"</strong> bên dưới, dán địa chỉ IP/URL và đặt tên khu vực để hệ thống tự động quét AI.</p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="button primary large-btn"
+            onClick={() => setModalCamera("new")}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>Thêm camera đầu tiên</span>
+          </button>
+        </div>
+      ) : (
+        <div className="cameras-grid">
+          {cameras.map((camera) => (
+            <CameraCard
+              key={camera.id}
+              camera={camera}
+              isScanning={Boolean(scanningMap[camera.id])}
+              onToggleScan={handleToggleScan}
+              onEdit={(cam) => setModalCamera(cam)}
+              onDelete={handleDeleteCamera}
+              onFireStatusChange={handleFireStatusChange}
+            />
+          ))}
+        </div>
+      )}
+
+      {modalCamera && (
+        <CameraModal
+          camera={modalCamera === "new" ? null : modalCamera}
+          onClose={() => setModalCamera(null)}
+          onSave={handleSaveCamera}
+        />
+      )}
+    </div>
+  );
+}
+
 function ProfileView() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [fullName, setFullName] = useState("");
@@ -1123,15 +2107,24 @@ function ProfileView() {
   const [address, setAddress] = useState("");
   const [zaloToken, setZaloToken] = useState("");
   const [guideOpen, setGuideOpen] = useState(false);
+  const [cameras, setCameras] = useState<CameraItem[]>([]);
+  const [revealedIps, setRevealedIps] = useState<Record<string, boolean>>({});
+  const [modalCamera, setModalCamera] = useState<CameraItem | "new" | null>(null);
+  const [testingCamId, setTestingCamId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, CameraTestResult>>({});
   const notice = useMessage();
 
   async function refresh() {
     try {
-      const value = await api<Profile>("/api/me/profile");
-      setProfile(value);
-      setFullName(value.full_name || "");
-      setPhone(value.phone || "");
-      setAddress(value.address || "");
+      const [profVal, camList] = await Promise.all([
+        api<Profile>("/api/me/profile"),
+        api<CameraItem[]>("/api/cameras"),
+      ]);
+      setProfile(profVal);
+      setFullName(profVal.full_name || "");
+      setPhone(profVal.phone || "");
+      setAddress(profVal.address || "");
+      setCameras(camList);
     } catch (reason) {
       notice.fail(reason);
     }
@@ -1173,34 +2166,241 @@ function ProfileView() {
     } catch (reason) { notice.fail(reason); }
   }
 
-  return <div className="page">
-    <div className="page-header"><div><p className="eyebrow">Tài khoản</p><h1>Hồ sơ và thông báo</h1><p className="muted">Thông tin liên hệ giúp quản trị viên nhận biết người gửi video khi có sự kiện.</p></div></div>
-    <Notice message={notice.message} error={notice.error} />
-    <div className="profile-layout">
-      <section><h2>Thông tin cá nhân</h2><form className="stack-form" onSubmit={saveProfile}>
-        <label>Họ tên<input value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={120} /></label>
-        <label>Số điện thoại<input value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={30} /></label>
-        <label>Địa chỉ<textarea value={address} onChange={(event) => setAddress(event.target.value)} maxLength={300} rows={3} /></label>
-        <button className="button primary">Lưu thông tin</button>
-      </form></section>
-      <section><div className="split-title"><h2>Thông báo Zalo</h2><span className={`status ${profile?.zalo_status || "unconfigured"}`}>{profile?.zalo_status === "verified" ? "Đã xác minh" : profile?.zalo_status === "saved" ? "Chưa xác minh" : "Chưa cấu hình"}</span></div>
-        <p className="muted">Kết nối bot để nhận cảnh báo từ video tải lên và webcam trực tiếp.</p>
-        <form className="stack-form" onSubmit={connectZalo}>
-          <label>Bot Token<input type="password" value={zaloToken} onChange={(event) => setZaloToken(event.target.value)} autoComplete="off" required placeholder="Dán Bot Token tại đây" /></label>
-          <p className="small muted">Bạn đã nhắn cho bot rồi. Backend sẽ tự lấy mã cuộc trò chuyện, gửi tin thử và lưu token đã mã hóa.</p>
-          <button className="button secondary">Kết nối bot Zalo</button>
-        </form>
-        {profile?.zalo_status !== "unconfigured" && <div className="inline-actions"><button className="text-button" onClick={testZalo}>Gửi tin thử</button><button className="text-button danger-text" onClick={deleteZalo}>Ngắt kết nối</button></div>}
-        <button className="text-button guide-toggle" onClick={() => setGuideOpen(!guideOpen)}>{guideOpen ? "Ẩn hướng dẫn Zalo" : "Xem hướng dẫn kết nối bot"}</button>
-        {guideOpen && <div className="guide"><h3>Kết nối bot Zalo</h3><ol>
-          <li>Mở cuộc trò chuyện với bot trong Zalo và gửi <code>/start</code> hoặc một tin nhắn.</li>
-          <li>Dán Bot Token vào ô trên. Không gửi token qua chat hoặc chia sẻ cho người khác.</li>
-          <li>Nhấn “Kết nối bot Zalo”. Hệ thống tự lấy mã cuộc trò chuyện và gửi tin thử.</li>
-          <li>Khi trạng thái là “Đã xác minh”, cảnh báo video và webcam sẽ gửi đến cuộc trò chuyện này.</li>
-        </ol></div>}
+  function maskUrl(url: string) {
+    return url.replace(/(\d{1,3}\.\d{1,3}\.)\d{1,3}\.\d{1,3}/, "$1***.***");
+  }
+
+  function toggleReveal(id: string) {
+    setRevealedIps((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
+
+  async function handleTestCamera(camId: string) {
+    setTestingCamId(camId);
+    try {
+      const res = await api<CameraTestResult>(`/api/cameras/${camId}/test`, { method: "POST" });
+      setTestResults((prev) => ({ ...prev, [camId]: res }));
+    } catch (err) {
+      setTestResults((prev) => ({
+        ...prev,
+        [camId]: { ok: false, error: err instanceof Error ? err.message : "Lỗi kết nối" },
+      }));
+    } finally {
+      setTestingCamId(null);
+    }
+  }
+
+  async function handleDeleteCamera(camId: string, name: string) {
+    if (!window.confirm(`Bạn có chắc muốn xóa camera "${name}" khỏi tài khoản?`)) return;
+    try {
+      await api(`/api/cameras/${camId}`, { method: "DELETE" });
+      notice.success(`Đã xóa camera "${name}".`);
+      await refresh();
+    } catch (reason) {
+      notice.fail(reason);
+    }
+  }
+
+  async function handleSaveCamera(data: { name: string; location: string; stream_url: string; enabled: boolean }) {
+    if (modalCamera && modalCamera !== "new") {
+      await api(`/api/cameras/${modalCamera.id}`, json("PATCH", data));
+      notice.success("Đã cập nhật cấu hình camera.");
+    } else {
+      await api("/api/cameras", json("POST", data));
+      notice.success("Đã thêm camera mới vào tài khoản.");
+    }
+    await refresh();
+  }
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <p className="eyebrow">Quản lý tài khoản</p>
+          <h1>Hồ sơ và thiết bị cá nhân</h1>
+          <p className="muted">Quản lý thông tin liên hệ, kết nối Bot Zalo và các camera giám sát đã liên kết.</p>
+        </div>
+      </div>
+      <Notice message={notice.message} error={notice.error} />
+
+      <div className="profile-layout">
+        <section>
+          <h2>Thông tin cá nhân</h2>
+          <form className="stack-form" onSubmit={saveProfile}>
+            <label>Họ tên<input value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={120} /></label>
+            <label>Số điện thoại<input value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={30} /></label>
+            <label>Địa chỉ<textarea value={address} onChange={(event) => setAddress(event.target.value)} maxLength={300} rows={3} /></label>
+            <button className="button primary">Lưu thông tin</button>
+          </form>
+        </section>
+
+        <section>
+          <div className="split-title">
+            <h2>Thông báo Zalo</h2>
+            <span className={`status ${profile?.zalo_status || "unconfigured"}`}>
+              {profile?.zalo_status === "verified" ? "Đã xác minh" : profile?.zalo_status === "saved" ? "Chưa xác minh" : "Chưa cấu hình"}
+            </span>
+          </div>
+          <p className="muted">Kết nối bot để nhận cảnh báo từ video tải lên, webcam và camera giám sát trực tiếp.</p>
+          <form className="stack-form" onSubmit={connectZalo}>
+            <label>Bot Token<input type="password" value={zaloToken} onChange={(event) => setZaloToken(event.target.value)} autoComplete="off" required placeholder="Dán Bot Token tại đây" /></label>
+            <p className="small muted">Bạn đã nhắn cho bot rồi. Backend sẽ tự lấy mã cuộc trò chuyện, gửi tin thử và lưu token đã mã hóa.</p>
+            <button className="button secondary">Kết nối bot Zalo</button>
+          </form>
+          {profile?.zalo_status !== "unconfigured" && (
+            <div className="inline-actions">
+              <button className="text-button" onClick={testZalo}>Gửi tin thử</button>
+              <button className="text-button danger-text" onClick={deleteZalo}>Ngắt kết nối</button>
+            </div>
+          )}
+          <button className="text-button guide-toggle" onClick={() => setGuideOpen(!guideOpen)}>
+            {guideOpen ? "Ẩn hướng dẫn Zalo" : "Xem hướng dẫn kết nối bot"}
+          </button>
+          {guideOpen && (
+            <div className="guide">
+              <h3>Kết nối bot Zalo</h3>
+              <ol>
+                <li>Mở cuộc trò chuyện với bot trong Zalo và gửi <code>/start</code> hoặc một tin nhắn.</li>
+                <li>Dán Bot Token vào ô trên. Không gửi token qua chat hoặc chia sẻ cho người khác.</li>
+                <li>Nhấn “Kết nối bot Zalo”. Hệ thống tự lấy mã cuộc trò chuyện và gửi tin thử.</li>
+                <li>Khi trạng thái là “Đã xác minh”, cảnh báo video và camera sẽ gửi đến cuộc trò chuyện này.</li>
+              </ol>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <section className="profile-cameras-card">
+        <div className="split-title">
+          <div>
+            <h2>Thiết bị & Camera giám sát đã lưu</h2>
+            <p className="muted">
+              Danh sách camera/điện thoại bạn đã cấu hình. Địa chỉ IP được ẩn bảo mật; bạn có thể sửa, xóa hoặc kiểm tra ping tại đây. Khi chuyển sang tab <strong>Camera giám sát</strong>, các thiết bị này sẽ sẵn sàng để quét AI ngay mà không cần cấu hình lại.
+            </p>
+          </div>
+          <button type="button" className="button primary small-btn" onClick={() => setModalCamera("new")}>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>+ Thêm camera</span>
+          </button>
+        </div>
+
+        {cameras.length === 0 ? (
+          <div className="profile-empty-cam">
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+              <line x1="8" y1="21" x2="16" y2="21" />
+              <line x1="12" y1="17" x2="12" y2="21" />
+            </svg>
+            <p>Chưa có camera nào được lưu trong hồ sơ cá nhân.</p>
+            <button type="button" className="button secondary small-btn" onClick={() => setModalCamera("new")}>
+              Thêm camera đầu tiên
+            </button>
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="profile-cameras-table">
+              <thead>
+                <tr>
+                  <th>Tên camera</th>
+                  <th>Vị trí</th>
+                  <th>Địa chỉ IP / Stream</th>
+                  <th>Trạng thái</th>
+                  <th style={{ textAlign: "right" }}>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cameras.map((cam) => {
+                  const isRevealed = Boolean(revealedIps[cam.id]);
+                  const tResult = testResults[cam.id];
+                  const isTesting = testingCamId === cam.id;
+                  return (
+                    <tr key={cam.id}>
+                      <td>
+                        <strong>{cam.name}</strong>
+                      </td>
+                      <td>{cam.location || <span className="muted">Chưa đặt</span>}</td>
+                      <td>
+                        <div className="profile-camera-url-cell">
+                          <code>{isRevealed ? cam.stream_url : maskUrl(cam.stream_url)}</code>
+                          <button
+                            type="button"
+                            className="eye-btn"
+                            onClick={() => toggleReveal(cam.id)}
+                            title={isRevealed ? "Ẩn địa chỉ IP" : "Hiện địa chỉ IP"}
+                          >
+                            {isRevealed ? (
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                                <line x1="1" y1="1" x2="23" y2="23" />
+                              </svg>
+                            ) : (
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`status ${cam.enabled ? "ready" : "failed"}`}>
+                          {cam.enabled ? "Sẵn sàng" : "Tạm dừng"}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="row-actions" style={{ justifyContent: "flex-end" }}>
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => handleTestCamera(cam.id)}
+                            disabled={isTesting}
+                            title="Kiểm tra ping kết nối mạng"
+                          >
+                            {isTesting ? "Đang ping..." : "Kiểm tra"}
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => setModalCamera(cam)}
+                            title="Chỉnh sửa cấu hình"
+                          >
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button danger-text"
+                            onClick={() => handleDeleteCamera(cam.id, cam.name)}
+                            title="Xóa camera"
+                          >
+                            Xóa
+                          </button>
+                        </div>
+                        {tResult && (
+                          <div className={`cam-test-inline-result ${tResult.ok ? "ok" : "err"}`}>
+                            {tResult.ok ? `Ping tốt: ${tResult.latency_ms}ms (${tResult.resolution})` : (tResult.error || "Mất kết nối")}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
+
+      {modalCamera && (
+        <CameraModal
+          camera={modalCamera === "new" ? null : modalCamera}
+          onClose={() => setModalCamera(null)}
+          onSave={handleSaveCamera}
+        />
+      )}
     </div>
-  </div>;
+  );
 }
 
 function EventsView() {
@@ -1228,13 +2428,13 @@ function EventsView() {
     api<AdminJob>(`/api/admin/jobs/${selectedJobId}`).then(setSelectedJob).catch(notice.fail);
   }, [selectedJobId]);
   return <div className="page">
-    <div className="page-header"><div><p className="eyebrow">Quản trị vận hành</p><h1>Luồng cảnh báo</h1><p className="muted">Sự kiện từ webcam realtime và video tải lên, mới nhất ở trên.</p></div><span className="count-label">{events.length} sự kiện gần đây</span></div>
+    <div className="page-header"><div><p className="eyebrow">Quản trị vận hành</p><h1>Luồng cảnh báo</h1><p className="muted">Sự kiện từ camera giám sát, webcam realtime và video tải lên, mới nhất ở trên.</p></div><span className="count-label">{events.length} sự kiện gần đây</span></div>
     <Notice message={notice.message} error={notice.error} />
     <div className="date-filter"><label>Từ ngày<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label><label>Đến ngày<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label><button className="text-button" onClick={() => { setDateFrom(""); setDateTo(""); }}>Xóa lọc</button></div>
     <div className="event-feed">{events.length ? events.map((item) => <article className={`event-row ${item.class_id === 1 ? "fire-event" : "smoke-event"}`} key={item.id}>
       <div className={`event-accent ${item.class_id === 1 ? "fire" : "smoke"}`} />
       {item.evidence_url && <img src={item.evidence_url} alt={`Khung hình phát hiện ${className(item.class_id)}`} />}
-      <div className="event-body"><div className="event-topline"><span className="eyebrow">{className(item.class_id)} · {item.source_type === "webcam" ? "Webcam realtime" : "Video tải lên"}</span><time>{formatDate(item.created_at)}</time></div>
+      <div className="event-body"><div className="event-topline"><span className="eyebrow">{className(item.class_id)} · {item.source_type === "camera" ? "Camera giám sát" : item.source_type === "webcam" ? "Webcam realtime" : "Video tải lên"}</span><time>{formatDate(item.created_at)}</time></div>
         <h2>{item.contact.full_name || item.username}</h2>
         <p><strong>{item.video_name}</strong> · {formatVideoTime(item.start_ms)} – {formatVideoTime(item.end_ms)} · độ tin cậy cao nhất {Math.round(item.peak_confidence * 100)}%</p>
         <p className="muted">{item.contact.phone || "Chưa có số điện thoại"} · {item.contact.address || "Chưa có địa chỉ"}</p>
@@ -1319,17 +2519,29 @@ function AccountsView() {
   return <div className="page">
     <div className="page-header"><div><p className="eyebrow">Quản trị vận hành</p><h1>Tài khoản và quyền</h1><p className="muted">Tài khoản tự đăng ký luôn bắt đầu với quyền người dùng.</p></div></div>
     <Notice message={notice.message} error={notice.error} />
-    <div className="admin-split"><section><h2>Danh sách tài khoản</h2><div className="table-scroll"><table><thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr></thead><tbody>
-      {users.map((user) => <tr key={user.id}><td><strong>{user.profile.full_name || user.username}</strong><small>{user.username}</small></td><td>{user.roles.join(", ")}</td><td>{user.active ? "Hoạt động" : "Đã khóa"}</td><td>{user.roles.length === 1 && user.roles[0] === "user" ? <button className="text-button" onClick={() => choose(user)}>Chỉnh sửa</button> : <span className="muted">Quản lý bằng lệnh</span>}</td></tr>)}
+    <div className="admin-split"><section><h2>Danh sách tài khoản</h2><div className="table-scroll"><table><thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Số camera</th><th>Trạng thái</th><th></th></tr></thead><tbody>
+      {users.map((user) => <tr key={user.id}><td><strong>{user.profile.full_name || user.username}</strong><small>{user.username}</small></td><td>{user.roles.join(", ")}</td><td><span className="count-pill">{user.cameras_count ?? 0}</span></td><td>{user.active ? "Hoạt động" : "Đã khóa"}</td><td>{user.roles.length === 1 && user.roles[0] === "user" ? <button className="text-button" onClick={() => choose(user)}>Chỉnh sửa</button> : <span className="muted">Quản lý bằng lệnh</span>}</td></tr>)}
     </tbody></table></div></section>
-      <aside>{selected ? <><h2>Chỉnh sửa {selected.username}</h2><div className="stack-form">
+      <aside>{selected ? <><h2>Chỉnh sửa {selected.username}</h2>
+          <div className="admin-user-stat-card">
+            <span className="stat-label">Số camera kết nối:</span>
+            <span className="stat-value">{selected.cameras_count ?? 0} thiết bị</span>
+          </div>
+          <div className="admin-privacy-banner">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            <small>Quản trị viên chỉ có thể xem số lượng camera và ảnh chứng cứ cảnh báo, không được phép xem luồng trực tiếp của người dùng.</small>
+          </div>
+          <div className="stack-form">
           <label>Họ tên<input value={editName} onChange={(event) => setEditName(event.target.value)} maxLength={120} /></label>
           <label>Số điện thoại<input value={editPhone} onChange={(event) => setEditPhone(event.target.value)} maxLength={30} /></label>
           <label>Địa chỉ<textarea value={editAddress} onChange={(event) => setEditAddress(event.target.value)} maxLength={300} rows={2} /></label>
           <label>Mật khẩu mới (để trống nếu giữ nguyên)<input type="password" value={editPassword} onChange={(event) => setEditPassword(event.target.value)} minLength={10} /></label>
           <label className="check-row"><input type="checkbox" checked={editActive} onChange={(event) => setEditActive(event.target.checked)} />Tài khoản hoạt động</label>
           <div className="inline-actions"><button className="button primary" onClick={update}>Lưu thay đổi</button><button className="text-button" onClick={() => setSelected(null)}>Hủy</button>{editActive && <button className="text-button danger-text" onClick={disable}>Khóa tài khoản</button>}</div>
-        </div></> : <p className="muted">Chọn một tài khoản người dùng để chỉnh sửa. Tài khoản admin được tạo riêng qua lệnh trên máy.</p>}
+        </div></> : <p className="muted">Chọn một tài khoản người dùng để chỉnh sửa. Quản trị viên chỉ xem được tổng số lượng camera của người dùng, không được phép xem luồng live vì quyền riêng tư.</p>}
       </aside>
     </div>
   </div>;
@@ -2630,7 +3842,7 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
 
               {/* Bảng so sánh từng lớp Khói & Lửa */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
-                <div style={{ background: "var(--bg-surface-subtle)", padding: "1rem", borderRadius: "var(--radius-md)", borderLeft: "4px solid var(--color-smoke)" }}>
+                <div style={{ background: "var(--bg-surface-subtle)", padding: "1rem", borderRadius: "var(--radius-md)", border: "1px solid rgba(56, 189, 248, 0.3)" }}>
                   <h4 style={{ margin: "0 0 0.5rem 0", color: "var(--color-smoke)" }}>LỚP KHÓI (Smoke)</h4>
                   <div style={{ fontSize: "0.88rem", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
                     <div>mAP50: <strong>{(comparison.comparison.classes.khoi.candidate.map50 * 100).toFixed(1)}%</strong> <span className="muted">(cũ: {(comparison.comparison.classes.khoi.base.map50 * 100).toFixed(1)}%)</span></div>
@@ -2639,7 +3851,7 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
                   </div>
                 </div>
 
-                <div style={{ background: "var(--bg-surface-subtle)", padding: "1rem", borderRadius: "var(--radius-md)", borderLeft: "4px solid var(--color-fire)" }}>
+                <div style={{ background: "var(--bg-surface-subtle)", padding: "1rem", borderRadius: "var(--radius-md)", border: "1px solid rgba(255, 74, 31, 0.3)" }}>
                   <h4 style={{ margin: "0 0 0.5rem 0", color: "var(--color-fire)" }}>LỚP LỬA (Fire)</h4>
                   <div style={{ fontSize: "0.88rem", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
                     <div>mAP50: <strong>{(comparison.comparison.classes.lua.candidate.map50 * 100).toFixed(1)}%</strong> <span className="muted">(cũ: {(comparison.comparison.classes.lua.base.map50 * 100).toFixed(1)}%)</span></div>
@@ -2893,6 +4105,14 @@ export default function App() {
         return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>;
       case "realtime":
         return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 12a11 11 0 1 1-22 0 11 11 0 0 1 22 0Z"/><circle cx="12" cy="12" r="3"/><path d="M12 2a10 10 0 0 1 10 10"/></svg>;
+      case "cameras":
+        return (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M23 7l-7 5 7 5V7z" />
+            <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+            <circle cx="8.5" cy="12" r="2.5" />
+          </svg>
+        );
       case "profile":
         return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>;
       case "events":
@@ -2913,6 +4133,7 @@ export default function App() {
   const navigation: { area: Area; label: string; role: string }[] = [
     { area: "videos", label: "Video của tôi", role: "user" },
     { area: "realtime", label: "Webcam trực tiếp", role: "user" },
+    { area: "cameras", label: "Camera giám sát", role: "user" },
     { area: "profile", label: "Hồ sơ và Zalo", role: "user" },
     { area: "events", label: "Luồng cảnh báo", role: "admin_ops" },
     { area: "jobs", label: "Lịch sử video", role: "admin_ops" },
@@ -3048,6 +4269,7 @@ export default function App() {
       <main className="content">
         {area === "videos" && !user.roles.some((role) => role.startsWith("admin_")) && <VideosView />}
         {area === "realtime" && !user.roles.some((role) => role.startsWith("admin_")) && <RealtimeView />}
+        {area === "cameras" && !user.roles.some((role) => role.startsWith("admin_")) && <CamerasView />}
         {area === "profile" && !user.roles.some((role) => role.startsWith("admin_")) && <ProfileView />}
         {area === "events" && <EventsView />}
         {area === "jobs" && <AdminJobsView />}

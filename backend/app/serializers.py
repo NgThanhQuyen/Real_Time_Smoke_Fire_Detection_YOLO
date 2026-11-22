@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from .models import AlertEvent, BenchmarkRun, Detection, EventEvidence, Feedback, ModelVersion, RealtimeEvent, RealtimeEvidence, RealtimeSession, User, VideoJob
+from .models import AlertEvent, BenchmarkRun, Camera, Detection, EventEvidence, Feedback, ModelVersion, RealtimeEvent, RealtimeEvidence, RealtimeSession, User, VideoJob
 
 
 def iso(value: datetime | None) -> str | None:
@@ -20,6 +20,7 @@ def user_data(user: User, include_profile: bool = True) -> dict:
         "active": user.active,
         "roles": sorted(item.role for item in user.roles),
         "created_at": iso(user.created_at),
+        "cameras_count": len(user.cameras) if hasattr(user, "cameras") and user.cameras is not None else 0,
     }
     if include_profile:
         profile = user.profile
@@ -161,4 +162,17 @@ def benchmark_data(item: BenchmarkRun) -> dict:
         "created_by": item.created_by,
         "created_at": iso(item.created_at),
         "completed_at": iso(item.completed_at),
+    }
+
+
+def camera_data(item: Camera) -> dict:
+    return {
+        "id": item.id,
+        "name": item.name,
+        "location": item.location,
+        "stream_url": item.stream_url,
+        "snapshot_url": item.snapshot_url,
+        "enabled": item.enabled,
+        "created_at": iso(item.created_at),
+        "updated_at": iso(item.updated_at),
     }
