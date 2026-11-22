@@ -827,6 +827,31 @@ function RealtimeView() {
     };
   }, []);
 
+  useEffect(() => {
+    // Tự động bật webcam nếu được điều khiển từ Flare AI
+    if ((window as any).__flareAutoStartWebcam) {
+      delete (window as any).__flareAutoStartWebcam;
+      const timer = setTimeout(() => {
+        void start();
+      }, 350);
+      return () => clearTimeout(timer);
+    }
+
+    const handleWebcamToggle = (e: Event) => {
+      const state = (e as CustomEvent).detail?.state;
+      if (state === "start") {
+        void start();
+      } else if (state === "stop") {
+        void stop();
+      }
+    };
+
+    window.addEventListener("flare-webcam-toggle", handleWebcamToggle);
+    return () => {
+      window.removeEventListener("flare-webcam-toggle", handleWebcamToggle);
+    };
+  }, []);
+
   async function start(activeFacing: "user" | "environment" = facingMode) {
     if (starting || running) return;
     setStarting(true);
@@ -1607,15 +1632,17 @@ function CameraModal({
   camera,
   onClose,
   onSave,
+  prefill,
 }: {
   camera: CameraItem | null;
   onClose: () => void;
   onSave: (data: { name: string; location: string; stream_url: string; enabled: boolean }) => Promise<void>;
+  prefill?: { name?: string; location?: string; stream_url?: string } | null;
 }) {
   const isEditing = Boolean(camera && camera.id);
-  const [name, setName] = useState(camera?.name || "");
-  const [location, setLocation] = useState(camera?.location || "");
-  const [streamUrl, setStreamUrl] = useState(camera?.stream_url || "");
+  const [name, setName] = useState(camera?.name || prefill?.name || "");
+  const [location, setLocation] = useState(camera?.location || prefill?.location || "");
+  const [streamUrl, setStreamUrl] = useState(camera?.stream_url || prefill?.stream_url || "");
   const [enabled, setEnabled] = useState(camera?.enabled ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1760,7 +1787,29 @@ function CamerasView() {
   const [fireMap, setFireMap] = useState<Record<string, { hasFire: boolean; name: string }>>({});
   const [isMuted, setIsMuted] = useState(false);
   const [modalCamera, setModalCamera] = useState<CameraItem | null | "new">(null);
+  const [cameraPrefill, setCameraPrefill] = useState<{ name?: string; location?: string; stream_url?: string } | null>(null);
   const notice = useMessage();
+
+  useEffect(() => {
+    // Kiểm tra và mở modal thêm camera nếu có lệnh tương tác từ Flare AI
+    const pending = (window as any).__flarePendingCamera;
+    if (pending) {
+      delete (window as any).__flarePendingCamera;
+      setCameraPrefill(pending);
+      setModalCamera("new");
+    }
+
+    const handleCameraOpen = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      setCameraPrefill(detail);
+      setModalCamera("new");
+    };
+
+    window.addEventListener("flare-camera-modal-open", handleCameraOpen);
+    return () => {
+      window.removeEventListener("flare-camera-modal-open", handleCameraOpen);
+    };
+  }, []);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const alarmIntervalRef = useRef<number | null>(null);
@@ -2092,7 +2141,11 @@ function CamerasView() {
       {modalCamera && (
         <CameraModal
           camera={modalCamera === "new" ? null : modalCamera}
-          onClose={() => setModalCamera(null)}
+          prefill={cameraPrefill}
+          onClose={() => {
+            setModalCamera(null);
+            setCameraPrefill(null);
+          }}
           onSave={handleSaveCamera}
         />
       )}
@@ -2110,6 +2163,7 @@ function ProfileView() {
   const [cameras, setCameras] = useState<CameraItem[]>([]);
   const [revealedIps, setRevealedIps] = useState<Record<string, boolean>>({});
   const [modalCamera, setModalCamera] = useState<CameraItem | "new" | null>(null);
+  const [cameraPrefill, setCameraPrefill] = useState<{ name?: string; location?: string; stream_url?: string } | null>(null);
   const [testingCamId, setTestingCamId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, CameraTestResult>>({});
   const notice = useMessage();
@@ -2395,7 +2449,11 @@ function ProfileView() {
       {modalCamera && (
         <CameraModal
           camera={modalCamera === "new" ? null : modalCamera}
-          onClose={() => setModalCamera(null)}
+          prefill={cameraPrefill}
+          onClose={() => {
+            setModalCamera(null);
+            setCameraPrefill(null);
+          }}
           onSave={handleSaveCamera}
         />
       )}
@@ -4084,6 +4142,42 @@ export default function App() {
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
+    };
+  }, [user]);
+
+  // Lắng nghe và điều phối các hành động tương tác hệ thống (UI Actions) từ Flare AI Chatbot
+  useEffect(() => {
+    const handleFlareAction = (event: Event) => {
+      const customEvent = event as CustomEvent;
+      const detail = customEvent.detail || {};
+      const action = detail.action;
+      const params = detail.params || {};
+
+      if (!user) return; // Chỉ thực thi điều khiển khi người dùng đã đăng nhập
+
+      if (action === "NAVIGATE") {
+        const targetTab = params.tab as Area;
+        if (targetTab) {
+          setArea(targetTab);
+        }
+      } else if (action === "ADD_CAMERA") {
+        (window as any).__flarePendingCamera = params;
+        setArea("cameras");
+        window.dispatchEvent(new CustomEvent("flare-camera-modal-open", { detail: params }));
+      } else if (action === "TOGGLE_WEBCAM") {
+        setArea("realtime");
+        if (params.state === "start") {
+          (window as any).__flareAutoStartWebcam = true;
+        }
+        window.dispatchEvent(new CustomEvent("flare-webcam-toggle", { detail: params }));
+      } else if (action === "CONNECT_ZALO") {
+        setArea("profile");
+      }
+    };
+
+    window.addEventListener("flare-action", handleFlareAction);
+    return () => {
+      window.removeEventListener("flare-action", handleFlareAction);
     };
   }, [user]);
 

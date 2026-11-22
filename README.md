@@ -29,7 +29,7 @@ Hệ thống kết hợp mạng nơ-ron tích chập phát hiện vật thể ti
 - 📹 **Camera Giám sát IP & Biến Điện thoại thành Camera (CCTV & Phone-as-Camera):** Hỗ trợ kết nối không giới hạn các Camera IP/CCTV chuyên dụng (Ezviz, Imou, Hikvision, Dahua...) và biến smartphone Android/iOS thành camera an ninh AI qua mạng Wi-Fi nội bộ. Hệ thống quét song song, cảnh báo đích danh từng khu vực (Phòng khách, Hầm giữ xe...), bảng thông số OSD Telemetry HUD, chế độ Toàn màn hình và ẩn IP bảo mật (👁️).
 - 🎞️ **Phân tích Video Tải lên (Async Video Processing):** Cho phép tải lên video MP4 (tối đa 4K 60FPS) để xử lý ngầm, trích xuất khung hình có box, phân đoạn sự kiện và tua video thông minh.
 - 📲 **Cảnh báo tức thời qua Zalo Bot:** Tự động gửi thông báo kèm ảnh minh chứng và vị trí hỏa hoạn tới Zalo của người dùng khi sự kiện cháy/khói được xác nhận bởi thuật toán theo dõi đa khung (`RealtimeEventTracker`).
-- 🤖 **Trợ lý AI PCCC & Vận hành (Flare AI Assistant):** Nhúng Chat Widget RAG thông minh, chú mascot ngọn lửa chuyển động có thể kéo thả di chuyển tự do trên màn hình, phân quyền đa vai trò, tra cứu quy chuẩn PCCC (C07 Bộ Công an, 114) và cách ly lịch sử trò chuyện theo từng tài khoản.
+- 🤖 **Trợ lý AI Co-pilot & Vận hành (Flare AI Assistant):** Nhúng Chat Widget RAG thông minh với chú mascot ngọn lửa chuyển động có thể kéo thả tự do, **tính năng Ra lệnh bằng giọng nói (Voice-to-Action)** tiếng Việt, **hiệu ứng gõ chữ Streaming Text mượt mà**, khả năng **tự động điều khiển giao diện web** (tự chuyển tab, tự bật form thêm camera điền sẵn IP/vị trí, tự kích hoạt webcam) và phân quyền tri thức đa vai trò.
 - 🔄 **Chu trình MLOps Khép kín (Human-in-the-Loop Active Learning):** Tiếp nhận phản hồi báo sai từ người dùng, công cụ Canvas SVG vẽ lại bounding box, tự động đóng gói dữ liệu và gọi Kaggle GPU API huấn luyện bù, đồng bộ metrics và checkpoint lên DagsHub MLflow.
 - 🧪 **Bộ kiểm định đối soát Golden Test Set (3.857 ảnh):** Tự động đánh giá mô hình mới trên tập kiểm định thực tế khắt khe, đưa ra phán quyết tự động (*Improved* vs *Regressed*), hỗ trợ Kích hoạt thay thế tức thời (Zero Downtime) và Rollback 1-click.
 
@@ -313,10 +313,33 @@ sequenceDiagram
 
 ---
 
-## 🤖 10. Trợ lý Thông minh Flare AI (Local RAG Assistant)
+## 🤖 10. Trợ lý Thông minh Flare AI (Actionable Local RAG Co-pilot)
 
-Hệ thống được tích hợp widget trợ lý ảo hoạt động độc lập:
-- **Chú Mascot Ngọn lửa kéo thả tự do (Draggable Mascot):** Tích hợp hiệu ứng WebM mượt mà, người dùng có thể nhấn giữ chuột trái để kéo chú mascot đến bất kỳ vị trí thuận tiện nào trên màn hình; hệ thống tự động ghi nhớ tọa độ yêu thích trong `localStorage`.
+Hệ thống tích hợp trợ lý ảo thông minh hoạt động độc lập qua Chat Widget đóng gói chuẩn Shadow DOM, mang lại trải nghiệm hỗ trợ và tương tác thời gian thực vượt trội:
+
+### 10.1. Linh vật Mascot Hoạt họa & Kéo thả Tự do (Interactive Draggable Mascot)
+- **Hoạt ảnh Alpha WebM:** Chú linh vật ngọn lửa Mascot cử động sinh động với nền trong suốt (Alpha Channel), vẫy tay và thở nhẹ nhàng theo nhịp.
+- **Kéo thả tự do (Draggable):** Người dùng có thể nhấn giữ chuột trái để kéo chú mascot đến bất kỳ vị trí thuận tiện nào trên màn hình laptop/máy tính. Tọa độ được tự động lưu lại vào `localStorage` (`flare_mascot_pos`), giúp giữ nguyên vị trí ở các lần truy cập sau.
+- **Bong bóng chào & Gợi ý nhanh (Dynamic Suggestion Pills):** Tự động hiển thị các câu hỏi gợi ý phù hợp nhất với vai trò tài khoản hiện tại, hỗ trợ bấm 1-chạm để hỏi ngay.
+
+### 10.2. Ra lệnh bằng Giọng nói Tiếng Việt (Voice-to-Action)
+- **Tích hợp Web Speech API:** Tự động nhận diện giọng nói tiếng Việt chuẩn xác (`vi-VN`) trực tiếp trên trình duyệt mà không cần cài thêm plugin ngoài.
+- **Nút Mic thu âm & Sóng âm trực quan:** Nút microphone chuyên dụng (`flare-btn-mic`) đi kèm hiệu ứng sóng âm nhấp nháy 4 cột thời gian thực (`flare-voice-wave`) khi đang lắng nghe.
+- **Realtime Voice Transcript & Auto-Submit:** Tự động phiên âm giọng nói hiển thị trực tiếp vào ô nhập liệu và kích hoạt gửi lệnh ngay sau khi người dùng dứt câu (~350ms).
+
+### 10.3. Hiệu ứng Chữ Đánh máy Streaming (Typewriter Streaming Text)
+- **Streaming từng ký tự:** Nội dung câu trả lời của trợ lý ảo xuất hiện tuần tự mượt mà theo phong cách máy đánh chữ (Typewriter) đi kèm con trỏ nhấp nháy (`flare-cursor`), mang lại cảm giác phản hồi tự nhiên, sống động như đang trò chuyện với chuyên gia thật.
+- **Tốc độ gõ thích ứng (Adaptive Speed):** Tự động điều chỉnh tốc độ nhảy chữ dựa trên độ dài đoạn phản hồi, tối ưu hóa thời gian chờ đợi.
+- **Tính năng Instant Skip (Click-to-Skip):** Người dùng có thể click trực tiếp vào bong bóng tin nhắn bất kỳ lúc nào để bỏ qua hiệu ứng đánh máy và hiển thị trọn vẹn toàn bộ câu trả lời ngay lập tức.
+
+### 10.4. Trợ lý Điều khiển Giao diện Hai chiều (Actionable AI Co-pilot)
+Flare AI không dừng lại ở việc đọc tài liệu thụ động mà có khả năng **trực tiếp điều khiển các chức năng trên giao diện Web FLARE**:
+- **Tự động thêm Camera IP (`ADD_CAMERA`):** Bóc tách thông minh địa chỉ IP/URL, vị trí phòng và tên camera từ câu nói/câu hỏi của người dùng (ví dụ: *"Thêm camera IP 192.168.1.50 vào phòng ngủ"*), tự động chuyển sang tab Camera, mở modal và điền sẵn toàn bộ tham số vào ô nhập liệu.
+- **Kích hoạt luồng Webcam (`TOGGLE_WEBCAM`):** Tự động chuyển sang màn hình Webcam trực tiếp và bật camera laptop giám sát theo khẩu lệnh.
+- **Điều hướng tab tức thời (`NAVIGATE`):** Chuyển đổi giữa các phân hệ `videos`, `realtime`, `cameras`, `profile`, `events` theo yêu cầu.
+- **Thẻ hành động tương tác (Action Card):** Xuất hiện nút bấm tương tác trực quan `⚡ Thao tác hệ thống` ngay dưới bong bóng chat, cho phép người dùng click thực thi lại bất kỳ lúc nào.
+
+### 10.5. Phân quyền tri thức & Bảo mật cách ly lịch sử
 - **Khách vãng lai (`guest`):** Được tư vấn kỹ năng an toàn PCCC, hướng dẫn thoát nạn nhà cao tầng, cách dùng bình chữa cháy CO2/bột và gọi số khẩn cấp 114 theo quy chuẩn C07 Bộ Công an. Lịch sử chat được lưu tạm trên RAM, **tự động xóa trắng khi F5 hoặc Đăng xuất** để bảo vệ quyền riêng tư.
 - **Tài khoản đăng nhập (`user`, `admin_ops`, `admin_model`):** Nhận hướng dẫn riêng theo thẩm quyền (hướng dẫn kết nối Bot Zalo, biến điện thoại Android/iOS thành camera IP, tra cứu IP camera CCTV...), lịch sử chat được lưu trữ riêng biệt theo `userId` trong trình duyệt (`localStorage`), không bị rò rỉ giữa các tài khoản.
 - **Bảo mật phân quyền 2 lớp:**
