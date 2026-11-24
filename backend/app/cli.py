@@ -12,7 +12,7 @@ from .models import AuditLog, User, UserProfile, UserRole
 from .security import hash_password
 
 
-def create_admin(username: str, role: str) -> None:
+def create_admin(username: str, role: str, raw_password: str | None = None) -> None:
     username = username.strip().lower()
     if not re.fullmatch(r"[a-z0-9_.-]{3,50}", username):
         raise ValueError("Tên tài khoản chỉ gồm chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang")
@@ -22,10 +22,15 @@ def create_admin(username: str, role: str) -> None:
             raise ValueError(f"Đã có tài khoản {role}; mỗi loại chỉ được tạo một tài khoản")
         if db.scalar(select(User.id).where(User.username == username)):
             raise ValueError("Tên tài khoản đã tồn tại")
-    password = getpass.getpass("Mật khẩu quản trị (ít nhất 10 ký tự): ")
-    confirm = getpass.getpass("Nhập lại mật khẩu: ")
-    if len(password) < 10 or password != confirm:
-        raise ValueError("Mật khẩu không hợp lệ hoặc không trùng nhau")
+    if raw_password:
+        password = raw_password
+    else:
+        password = getpass.getpass("Mật khẩu quản trị (ít nhất 10 ký tự): ")
+        confirm = getpass.getpass("Nhập lại mật khẩu: ")
+        if password != confirm:
+            raise ValueError("Mật khẩu xác nhận không trùng khớp")
+    if len(password) < 10:
+        raise ValueError("Mật khẩu phải có ít nhất 10 ký tự")
     with SessionLocal() as db:
         if db.scalar(select(UserRole.id).where(UserRole.role == role)):
             raise ValueError(f"Đã có tài khoản {role}; mỗi loại chỉ được tạo một tài khoản")
@@ -47,11 +52,12 @@ def main() -> None:
     for command, description in (("create-admin-ops", "Tạo admin vận hành"), ("create-admin-model", "Tạo admin mô hình")):
         admin = commands.add_parser(command, help=description)
         admin.add_argument("--username", required=True)
+        admin.add_argument("--password", required=False, default=None, help="Mật khẩu (tối thiểu 10 ký tự)")
     args = parser.parse_args()
     if args.command in {"create-admin-ops", "create-admin-model"}:
         role = "admin_ops" if args.command == "create-admin-ops" else "admin_model"
         try:
-            create_admin(args.username, role)
+            create_admin(args.username, role, args.password)
         except ValueError as exc:
             parser.error(str(exc))
 

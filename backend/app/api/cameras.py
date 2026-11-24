@@ -1,3 +1,11 @@
+# ==============================================================================
+# HỆ THỐNG PHÁT HIỆN KHÓI & LỬA THỜI GIAN THỰC (FLARE - REAL-TIME SMOKE & FIRE)
+# File: backend/app/api/cameras.py
+# Mô tả: Quản lý danh sách Camera IP giám sát an ninh (RTSP, HTTP MJPEG stream & snapshot),
+#       chuẩn hóa URL luồng camera, kiểm tra kết nối (ping/test), trích xuất snapshot,
+#       và truyền phát luồng video đã vẽ bounding box nhận diện thời gian thực (live streaming).
+# ==============================================================================
+
 from __future__ import annotations
 
 import asyncio

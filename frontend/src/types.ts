@@ -1,5 +1,7 @@
 export type Role = "user" | "admin_ops" | "admin_model";
 
+export type Area = "home" | "videos" | "realtime" | "cameras" | "profile" | "events" | "jobs" | "accounts" | "versions" | "reviews" | "candidates";
+
 export type User = {
   id: string;
   username: string;

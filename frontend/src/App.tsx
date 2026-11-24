@@ -1,8 +1,25 @@
+/**
+ * ==============================================================================
+ * HỆ THỐNG PHÁT HIỆN KHÓI & LỬA THỜI GIAN THỰC (FLARE - REAL-TIME SMOKE & FIRE)
+ * File: frontend/src/App.tsx
+ * Mô tả: Thành phần giao diện chính của ứng dụng FLARE:
+ *        - Điều hướng các màn hình: Landing Page, Giám sát Webcam, Camera IP, Video Jobs,
+ *          Bảng điều khiển Vận hành (Admin Ops), Quản trị Mô hình & Gán nhãn (Admin Model).
+ *        - Quản lý phiên đăng nhập, song ngữ VI/EN, chế độ Sáng/Tối (Light/Dark mode).
+ *        - Tích hợp trợ lý hỏi đáp FLARE Chat Widget.
+ * ==============================================================================
+ */
+
 import { useEffect, useRef, useState } from "react";
 import { api, className, formatDate, formatVideoTime, json } from "./api";
 import AnnotationEditor from "./AnnotationEditor";
 import type { AnnotationBox } from "./AnnotationEditor";
-import type { AdminEvent, AdminJob, BenchmarkComparison, BenchmarkRun, CameraItem, DatasetStatus, DetectedFrame, Detection, Feedback, MlflowRun, MlflowStatus, ModelVersion, Profile, RealtimeSession, RetrainRun, RetrainStats, User, VideoJob } from "./types";
+import type { AdminEvent, AdminJob, Area, BenchmarkComparison, BenchmarkRun, CameraItem, DatasetStatus, DetectedFrame, Detection, Feedback, MlflowRun, MlflowStatus, ModelVersion, Profile, RealtimeSession, RetrainRun, RetrainStats, User, VideoJob } from "./types";
+import { TopNavbar } from "./TopNavbar";
+import { LandingPageView } from "./LandingPageView";
+import { Footer } from "./Footer";
+import { AuthModal } from "./AuthModal";
+import type { Language } from "./i18n";
 
 declare global {
   interface Window {
@@ -18,8 +35,6 @@ declare global {
     FlareChatWidgetConfig?: Record<string, any>;
   }
 }
-
-type Area = "videos" | "realtime" | "cameras" | "profile" | "events" | "jobs" | "accounts" | "versions" | "reviews" | "candidates";
 
 function homeArea(user: User): Area {
   return user.roles.includes("admin_ops") ? "events" : user.roles.includes("admin_model") ? "reviews" : "videos";
@@ -95,7 +110,7 @@ function Notice({ message, error }: { message: string; error: string }) {
   return <div className={error ? "notice error" : "notice success"} role="status">{error || message}</div>;
 }
 
-function AuthView({ onLogin }: { onLogin: (user: User) => void }) {
+export function AuthView({ onLogin }: { onLogin: (user: User) => void }) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -2578,7 +2593,7 @@ function AccountsView() {
     <div className="page-header"><div><p className="eyebrow">Quản trị vận hành</p><h1>Tài khoản và quyền</h1><p className="muted">Tài khoản tự đăng ký luôn bắt đầu với quyền người dùng.</p></div></div>
     <Notice message={notice.message} error={notice.error} />
     <div className="admin-split"><section><h2>Danh sách tài khoản</h2><div className="table-scroll"><table><thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Số camera</th><th>Trạng thái</th><th></th></tr></thead><tbody>
-      {users.map((user) => <tr key={user.id}><td><strong>{user.profile.full_name || user.username}</strong><small>{user.username}</small></td><td>{user.roles.join(", ")}</td><td><span className="count-pill">{user.cameras_count ?? 0}</span></td><td>{user.active ? "Hoạt động" : "Đã khóa"}</td><td>{user.roles.length === 1 && user.roles[0] === "user" ? <button className="text-button" onClick={() => choose(user)}>Chỉnh sửa</button> : <span className="muted">Quản lý bằng lệnh</span>}</td></tr>)}
+      {users.map((user) => <tr key={user.id}><td><strong>{user.profile.full_name || user.username}</strong><small>{user.username}</small></td><td>{user.roles.join(", ")}</td><td><span className="count-pill">{user.cameras_count ?? 0}</span></td><td>{user.active ? "Hoạt động" : "Đã khóa"}</td><td>{user.roles.length === 1 && user.roles[0] === "user" ? <button className="text-button" onClick={() => choose(user)}>Chỉnh sửa</button> : <span className="muted-lock-icon" title="Tài khoản quản trị viên (Được khóa bảo vệ)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>}</td></tr>)}
     </tbody></table></div></section>
       <aside>{selected ? <><h2>Chỉnh sửa {selected.username}</h2>
           <div className="admin-user-stat-card">
@@ -4063,44 +4078,54 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [area, setArea] = useState<Area>("videos");
+  const [area, setArea] = useState<Area>("home");
 
-  // Theme management (dark / light)
+  // Quản lý theme (sáng / tối) - Mặc định chế độ sáng theo yêu cầu giao diện tươi sáng hiện đại
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     const saved = localStorage.getItem("flare_theme");
-    return saved === "light" || saved === "dark" ? saved : "dark";
+    return saved === "light" || saved === "dark" ? saved : "light";
   });
 
-  // Sidebar collapse management (desktop)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    return localStorage.getItem("flare_sidebar_collapsed") === "true";
+  // Quản lý ngôn ngữ (Tiếng Việt / English)
+  const [lang, setLang] = useState<Language>(() => {
+    const saved = localStorage.getItem("flare_lang");
+    return saved === "en" || saved === "vi" ? saved : "vi";
   });
 
-  // Mobile drawer menu management
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Quản lý Auth Modal nổi mờ
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<"login" | "register">("login");
+  const [pendingTargetArea, setPendingTargetArea] = useState<Area | null>(null);
+  const [targetFeatureName, setTargetFeatureName] = useState<string>("");
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("flare_theme", theme);
   }, [theme]);
 
+  useEffect(() => {
+    document.documentElement.setAttribute("lang", lang);
+    localStorage.setItem("flare_lang", lang);
+  }, [lang]);
+
   function toggleTheme() {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   }
 
-  function toggleSidebar() {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem("flare_sidebar_collapsed", String(next));
-      return next;
-    });
+  function toggleLang() {
+    setLang((prev) => (prev === "vi" ? "en" : "vi"));
   }
 
   useEffect(() => {
-    api<User>("/api/auth/me").then((value) => {
-      setUser(value);
-      setArea(homeArea(value));
-    }).catch(() => undefined).finally(() => setLoading(false));
+    api<User>("/api/auth/me")
+      .then((value) => {
+        setUser(value);
+        // Khi vào web, ưu tiên hiển thị ở Trang chủ (giới thiệu tính năng)
+        setArea("home");
+      })
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
+
     const resetRestoredPage = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
     };
@@ -4153,7 +4178,13 @@ export default function App() {
       const action = detail.action;
       const params = detail.params || {};
 
-      if (!user) return; // Chỉ thực thi điều khiển khi người dùng đã đăng nhập
+      if (!user) {
+        if (action === "NAVIGATE" && params.tab) {
+          setPendingTargetArea(params.tab as Area);
+          setAuthModalOpen(true);
+        }
+        return;
+      }
 
       if (action === "NAVIGATE") {
         const targetTab = params.tab as Area;
@@ -4184,194 +4215,97 @@ export default function App() {
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
     setUser(null);
+    setArea("home");
     const w = window.FlareChatWidget || (window as any).flareWidget || (window as any).flareWidgetInstance;
     if (w && typeof w.setRole === "function") {
       w.setRole("guest", null);
     }
   }
 
-  if (loading) return <div className="loading-page"><Brand /><p>Đang mở hệ thống...</p></div>;
-  if (!user) return <AuthView onLogin={(value) => { setUser(value); setArea(homeArea(value)); }} />;
-
-  function renderNavIcon(itemArea: Area) {
-    switch (itemArea) {
-      case "videos":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>;
-      case "realtime":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 12a11 11 0 1 1-22 0 11 11 0 0 1 22 0Z"/><circle cx="12" cy="12" r="3"/><path d="M12 2a10 10 0 0 1 10 10"/></svg>;
-      case "cameras":
-        return (
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M23 7l-7 5 7 5V7z" />
-            <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-            <circle cx="8.5" cy="12" r="2.5" />
-          </svg>
-        );
-      case "profile":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>;
-      case "events":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>;
-      case "jobs":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>;
-      case "accounts":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>;
-      case "versions":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>;
-      case "reviews":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>;
-      case "candidates":
-        return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>;
-    }
+  if (loading) {
+    return (
+      <div className="loading-page">
+        <Brand />
+        <p>Đang mở hệ thống an toàn FLARE...</p>
+      </div>
+    );
   }
 
-  const navigation: { area: Area; label: string; role: string }[] = [
-    { area: "videos", label: "Video của tôi", role: "user" },
-    { area: "realtime", label: "Webcam trực tiếp", role: "user" },
-    { area: "cameras", label: "Camera giám sát", role: "user" },
-    { area: "profile", label: "Hồ sơ và Zalo", role: "user" },
-    { area: "events", label: "Luồng cảnh báo", role: "admin_ops" },
-    { area: "jobs", label: "Lịch sử video", role: "admin_ops" },
-    { area: "accounts", label: "Tài khoản", role: "admin_ops" },
-    { area: "versions", label: "Phiên bản mô hình", role: "admin_ops" },
-    { area: "reviews", label: "Phản hồi sai", role: "admin_model" },
-    { area: "candidates", label: "Quản lý mô hình", role: "admin_model" },
-  ];
-
   return (
-    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
-      {/* Mobile Topbar */}
-      <header className="mobile-topbar">
-        <div className="mobile-topbar-left">
-          <button
-            type="button"
-            className="mobile-menu-btn"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Mở menu điều hướng"
-          >
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-          </button>
-          <Brand />
-        </div>
-        <button
-          type="button"
-          className="theme-toggle-btn"
-          onClick={toggleTheme}
-          aria-label={theme === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
-          title={theme === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
-        >
-          {theme === "dark" ? (
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-          ) : (
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          )}
-        </button>
-      </header>
+    <div className="flare-layout-root">
+      {/* 1. Header Thanh điều hướng ngang ghim cố định trên đầu trang */}
+      <TopNavbar
+        user={user}
+        currentArea={area}
+        onSelectArea={(newArea) => {
+          setArea(newArea);
+        }}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        lang={lang}
+        onToggleLang={toggleLang}
+        onOpenAuthModal={(intentArea, featureName) => {
+          setAuthModalMode("login");
+          setPendingTargetArea(intentArea || null);
+          setTargetFeatureName(featureName || "");
+          setAuthModalOpen(true);
+        }}
+        onLogout={logout}
+      />
 
-      {/* Backdrop for mobile drawer */}
-      {mobileMenuOpen && (
-        <div
-          className="sidebar-backdrop"
-          onClick={() => setMobileMenuOpen(false)}
-          aria-hidden="true"
-        />
-      )}
+      {/* 2. Vùng hiển thị nội dung chính */}
+      <main className="flare-main-content">
+        {(!user || area === "home") && (
+          <LandingPageView
+            user={user}
+            lang={lang}
+            onNavigateToFeature={(targetArea, featureTitle) => {
+              if (user) {
+                setArea(targetArea);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              } else {
+                setAuthModalMode("login");
+                setPendingTargetArea(targetArea);
+                setTargetFeatureName(featureTitle);
+                setAuthModalOpen(true);
+              }
+            }}
+          />
+        )}
 
-      {/* Sidebar Navigation */}
-      <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileMenuOpen ? "mobile-open" : ""}`}>
-        <div className="sidebar-top">
-          <Brand />
-          <button
-            type="button"
-            className="sidebar-toggle-btn"
-            onClick={toggleSidebar}
-            title={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"}
-            aria-label={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"}
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              {sidebarCollapsed ? (
-                <polyline points="9 18 15 12 9 6" />
-              ) : (
-                <polyline points="15 18 9 12 15 6" />
-              )}
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="mobile-close-btn"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Đóng menu"
-          >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-
-        <nav aria-label="Điều hướng">
-          {navigation
-            .filter((item) => user.roles.includes(item.role as never) && !(item.role === "user" && user.roles.some((role) => role.startsWith("admin_"))))
-            .map((item) => (
-              <button
-                key={item.area}
-                className={area === item.area ? "active" : ""}
-                onClick={() => {
-                  setArea(item.area);
-                  setMobileMenuOpen(false);
-                }}
-                title={sidebarCollapsed ? item.label : undefined}
-              >
-                {renderNavIcon(item.area)}
-                <span>{item.label}</span>
-              </button>
-            ))}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <button
-            type="button"
-            className="theme-toggle-sidebar-btn"
-            onClick={toggleTheme}
-            title={theme === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
-          >
-            {theme === "dark" ? (
-              <>
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-                <span>Chế độ sáng</span>
-              </>
-            ) : (
-              <>
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                <span>Chế độ tối</span>
-              </>
-            )}
-          </button>
-
-          <div className="sidebar-user-info">
-            <div className="sidebar-avatar" aria-hidden="true">
-              {(user.profile.full_name || user.username).charAt(0).toUpperCase()}
-            </div>
-            <div className="sidebar-user-details">
-              <strong>{user.profile.full_name || user.username}</strong>
-              <small>{user.roles.join(" · ")}</small>
-            </div>
-          </div>
-          <button className="logout-button" onClick={logout} title={sidebarCollapsed ? "Đăng xuất" : undefined}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-            <span>Đăng xuất</span>
-          </button>
-        </div>
-      </aside>
-
-      <main className="content">
-        {area === "videos" && !user.roles.some((role) => role.startsWith("admin_")) && <VideosView />}
-        {area === "realtime" && !user.roles.some((role) => role.startsWith("admin_")) && <RealtimeView />}
-        {area === "cameras" && !user.roles.some((role) => role.startsWith("admin_")) && <CamerasView />}
-        {area === "profile" && !user.roles.some((role) => role.startsWith("admin_")) && <ProfileView />}
-        {area === "events" && <EventsView />}
-        {area === "jobs" && <AdminJobsView />}
-        {area === "accounts" && <AccountsView />}
-        {area === "versions" && <VersionsView />}
-        {area === "reviews" && <ReviewsView />}
-        {area === "candidates" && <CandidatesView />}
+        {user && area === "videos" && !user.roles.some((role) => role.startsWith("admin_")) && <VideosView />}
+        {user && area === "realtime" && !user.roles.some((role) => role.startsWith("admin_")) && <RealtimeView />}
+        {user && area === "cameras" && !user.roles.some((role) => role.startsWith("admin_")) && <CamerasView />}
+        {user && area === "profile" && !user.roles.some((role) => role.startsWith("admin_")) && <ProfileView />}
+        {user && area === "events" && <EventsView />}
+        {user && area === "jobs" && <AdminJobsView />}
+        {user && area === "accounts" && <AccountsView />}
+        {user && area === "versions" && <VersionsView />}
+        {user && area === "reviews" && <ReviewsView />}
+        {user && area === "candidates" && <CandidatesView />}
       </main>
+
+      {/* 3. Chân trang Footer */}
+      <Footer lang={lang} />
+
+      {/* 4. Auth Modal (Đăng nhập / Đăng ký nổi mờ trên nền) */}
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode={authModalMode}
+        targetFeatureName={targetFeatureName}
+        lang={lang}
+        onClose={() => setAuthModalOpen(false)}
+        onLoginSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          if (pendingTargetArea && pendingTargetArea !== "home") {
+            setArea(pendingTargetArea);
+            setPendingTargetArea(null);
+          } else {
+            setArea(homeArea(loggedInUser));
+          }
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      />
     </div>
   );
 }

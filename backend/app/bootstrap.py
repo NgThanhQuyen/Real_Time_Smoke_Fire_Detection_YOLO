@@ -1,3 +1,14 @@
+# ==============================================================================
+# HỆ THỐNG PHÁT HIỆN KHÓI & LỬA THỜI GIAN THỰC (FLARE - REAL-TIME SMOKE & FIRE)
+# File: backend/app/bootstrap.py
+# Mô tả: Tự động khởi tạo và nâng cấp lược đồ CSDL (Database Schema Migrations):
+#       - Tạo toàn bộ 21 bảng quan hệ trong CSDL SQLite.
+#       - Di chuyển và chuẩn hóa cấu trúc dữ liệu Feedback (Active Learning).
+#       - Làm sạch bảng dư thừa (DROP TABLE telegram_credentials).
+#       - Khôi phục trạng thái các tác vụ video và webcam bị gián đoạn khi restart server.
+#       - Tự động nạp checkpoint mô hình ban đầu (initial model) nếu CSDL mới tạo.
+# ==============================================================================
+
 from __future__ import annotations
 
 import hashlib
@@ -82,6 +93,7 @@ def initialize_database() -> None:
     Base.metadata.create_all(engine)
     migrate_feedback_sources()
     with Session(engine) as db:
+        db.execute(text("DROP TABLE IF EXISTS telegram_credentials"))
         review_columns = {
             row[1] for row in db.execute(text("PRAGMA table_info(feedback_reviews)"))
         }

@@ -1,5 +1,15 @@
+# ==============================================================================
+# HỆ THỐNG PHÁT HIỆN KHÓI & LỬA THỜI GIAN THỰC (FLARE - REAL-TIME SMOKE & FIRE)
+# File: backend/app/models.py
+# Mô tả: Định nghĩa toàn bộ lược đồ cơ sở dữ liệu quan hệ (Relational Database Schema)
+#       gồm 21 bảng quản lý: Người dùng & Phân quyền (RBAC), Phiên xác thực, Video Jobs,
+#       Detections, Bounding Boxes, Alert Events, Notification Logs, Zalo Credentials,
+#       Camera IP, Realtime Sessions, Phản hồi Active Learning và Quản lý phiên bản Model.
+# ==============================================================================
+
 from __future__ import annotations
 
+import enum
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -10,14 +20,21 @@ from .db import Base
 
 
 def utcnow() -> datetime:
+    """Trả về thời gian UTC chuẩn hóa kèm timezone."""
     return datetime.now(timezone.utc)
 
 
 def new_id() -> str:
+    """Tạo khóa chính UUID4 ngẫu nhiên dạng chuỗi hex 32 ký tự."""
     return uuid4().hex
 
 
+# ------------------------------------------------------------------------------
+# 1. BẢNG NGƯỜI DÙNG & PHÂN QUYỀN (USERS & RBAC)
+# ------------------------------------------------------------------------------
+
 class User(Base):
+    """Bảng người dùng (users): Lưu trữ tài khoản, mật khẩu băm Argon2id và trạng thái hoạt động."""
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
@@ -31,6 +48,7 @@ class User(Base):
 
 
 class UserRole(Base):
+    """Bảng vai trò (user_roles): Hỗ trợ phân quyền người dùng ('user', 'admin_ops', 'admin_model')."""
     __tablename__ = "user_roles"
     __table_args__ = (UniqueConstraint("user_id", "role"),)
 
@@ -41,6 +59,7 @@ class UserRole(Base):
 
 
 class UserProfile(Base):
+    """Bảng hồ sơ người dùng (user_profiles): Thông tin cá nhân, số điện thoại, địa chỉ phục vụ cứu hộ."""
     __tablename__ = "user_profiles"
 
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
@@ -52,6 +71,7 @@ class UserProfile(Base):
 
 
 class AuthSession(Base):
+    """Bảng phiên đăng nhập (auth_sessions): Quản lý session token băm SHA-256 kèm thời hạn hết hạn."""
     __tablename__ = "auth_sessions"
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)

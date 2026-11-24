@@ -1,3 +1,11 @@
+# ==============================================================================
+# HỆ THỐNG PHÁT HIỆN KHÓI & LỬA THỜI GIAN THỰC (FLARE - REAL-TIME SMOKE & FIRE)
+# File: backend/app/api/realtime.py
+# Mô tả: Xử lý luồng phát hiện khói và lửa qua Webcam thời gian thực bằng WebSocket.
+#       Bao gồm: Xác thực phiên, tải và cache mô hình YOLO11n, inference frame,
+#       thuật toán theo dõi sự kiện (RealtimeEventTracker), và gửi cảnh báo Zalo tức thì.
+# ==============================================================================
+
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +19,7 @@ import time
 from datetime import timezone
 from pathlib import Path
 
-# Đảm bảo PyTorch nạp trước OpenCV (cv2)
+# Đảm bảo PyTorch nạp trước OpenCV (cv2) trên Windows để tránh xung đột DLL
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 _torch_lib = Path(sys.prefix) / "Lib" / "site-packages" / "torch" / "lib"
 if _torch_lib.is_dir() and hasattr(os, "add_dll_directory"):
@@ -47,9 +55,16 @@ from ..inference.video import model_file
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# Khóa luồng và bộ nhớ đệm (cache) cho mô hình YOLO nhằm tối ưu tốc độ inference
 _model_lock = threading.Lock()
 _cached_model_path: str | None = None
 _cached_model = None
+
+# Giới hạn an toàn dữ liệu đầu vào cho webcam:
+# - MAX_FRAME_BYTES: 1MB/frame
+# - MAX_FRAME_PIXELS: 2 triệu điểm ảnh
+# - REALTIME_IMAGE_SIZE: 640px phục vụ inference mượt mà thời gian thực
 MAX_FRAME_BYTES = 1_000_000
 MAX_FRAME_PIXELS = 2_000_000
 REALTIME_IMAGE_SIZE = 640
@@ -195,7 +210,7 @@ def save_webcam_evidence(
 @router.websocket("/api/realtime")
 async def realtime(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")
-    if origin and origin not in {settings.app_origin, settings.api_origin}:
+    if origin and origin.rstrip("/") not in settings.allowed_origins:
         await websocket.close(code=4403, reason="Nguồn kết nối không hợp lệ")
         return
     user, version, zalo_credentials, zalo_status = authenticated_user(websocket)

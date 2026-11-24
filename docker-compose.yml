@@ -1,0 +1,79 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: flare-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_ORIGIN=${APP_ORIGIN:-http://localhost,http://localhost:80,http://127.0.0.1,http://127.0.0.1:80,http://localhost:5173}
+      - API_ORIGIN=${API_ORIGIN:-http://localhost:8000,http://backend:8000}
+      - PUBLIC_API_ORIGIN=${PUBLIC_API_ORIGIN:-}
+      - APP_ENCRYPTION_KEY=${APP_ENCRYPTION_KEY:-}
+      - MAX_VIDEO_SECONDS=${MAX_VIDEO_SECONDS:-30}
+      - MAX_VIDEO_BYTES=${MAX_VIDEO_BYTES:-52428800}
+      - MODEL_IMAGE_SIZE=${MODEL_IMAGE_SIZE:-640}
+      - DETECTION_CONFIDENCE=${DETECTION_CONFIDENCE:-0.25}
+      - DETECTION_IOU=${DETECTION_IOU:-0.6}
+      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-}
+      - MLFLOW_TRACKING_USERNAME=${MLFLOW_TRACKING_USERNAME:-}
+      - MLFLOW_TRACKING_PASSWORD=${MLFLOW_TRACKING_PASSWORD:-}
+    volumes:
+      - flare-runtime:/app/runtime
+      - ./models:/app/models:ro
+    networks:
+      - flare-network
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: flare-worker
+    restart: unless-stopped
+    command: ["python", "-m", "backend.app.worker"]
+    healthcheck:
+      disable: true
+    environment:
+      - APP_ORIGIN=${APP_ORIGIN:-http://localhost,http://localhost:80,http://127.0.0.1,http://127.0.0.1:80}
+      - API_ORIGIN=${API_ORIGIN:-http://backend:8000}
+      - APP_ENCRYPTION_KEY=${APP_ENCRYPTION_KEY:-}
+      - MAX_VIDEO_SECONDS=${MAX_VIDEO_SECONDS:-30}
+      - MAX_VIDEO_BYTES=${MAX_VIDEO_BYTES:-52428800}
+      - MODEL_IMAGE_SIZE=${MODEL_IMAGE_SIZE:-640}
+      - DETECTION_CONFIDENCE=${DETECTION_CONFIDENCE:-0.25}
+      - DETECTION_IOU=${DETECTION_IOU:-0.6}
+      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-}
+      - MLFLOW_TRACKING_USERNAME=${MLFLOW_TRACKING_USERNAME:-}
+      - MLFLOW_TRACKING_PASSWORD=${MLFLOW_TRACKING_PASSWORD:-}
+    volumes:
+      - flare-runtime:/app/runtime
+      - ./models:/app/models:ro
+    depends_on:
+      - backend
+    networks:
+      - flare-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: flare-frontend
+    restart: unless-stopped
+    ports:
+      - "${PORT:-80}:80"
+    depends_on:
+      - backend
+    networks:
+      - flare-network
+
+volumes:
+  flare-runtime:
+    name: flare-runtime-data
+
+networks:
+  flare-network:
+    name: flare-network
+    driver: bridge
+

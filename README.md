@@ -14,6 +14,10 @@
 [![Security](https://img.shields.io/badge/Security-Argon2id%20%7C%20Fernet%20%7C%20RBAC-red.svg)](https://cryptography.io/)
 [![Status](https://img.shields.io/badge/Status-Production%20Ready-success.svg)](#)
 
+<br/><br/>
+
+<img src="reports/homepage.png" alt="FLARE System Homepage" width="100%" />
+
 </div>
 
 ---
@@ -101,7 +105,63 @@ flowchart TD
 
 ---
 
-## 🛠️ 3. Công nghệ sử dụng (Tech Stack)
+## 📊 3. Thống kê Tập Dữ liệu & Chỉ số Mô hình Chính thức (Dataset & Model Benchmarks)
+
+### 3.1. Thống kê tập dữ liệu Final (Final SFD Dataset Statistics)
+Tập dữ liệu được tổng hợp, làm sạch và chuẩn hóa nhãn nghiêm ngặt gồm **19.492 ảnh** chất lượng cao từ đa dạng bối cảnh thực tế (cháy nhà dân, chung cư cao tầng, kho xưởng, rừng, khói xe, sương mù, ánh đèn vàng...). Điểm nổi bật là tập dữ liệu có tỷ lệ **~20% ảnh âm tính cứng (Hard Negative Backgrounds)** như mây trời, sương sớm, bóng nắng, ánh đèn giao thông... nhằm triệt tiêu tối đa hiện tượng báo động giả trong môi trường thực tế phức tạp.
+
+| Phân vùng (Split) | Tổng số ảnh | Có Lửa (`fire`) | Có Khói (`smoke`) | Cả Lửa & Khói | Ảnh nền âm tính (Background) | Hộp nhãn Lửa (Boxes) | Hộp nhãn Khói (Boxes) |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Huấn luyện (Train)** | **13.293** | 6.181 | 8.381 | 3.927 | 2.658 *(20.0%)* | 13.706 | 10.024 |
+| **Xác thực (Validation)** | **2.342** | 1.089 | 1.477 | 692 | 468 *(20.0%)* | 2.392 | 1.736 |
+| **Kiểm định (Golden Test)**| **3.857** | 1.758 | 2.438 | 1.111 | 772 *(20.0%)* | 3.897 | 2.871 |
+| **TỔNG CỘNG** | **19.492** | **9.028** | **12.296** | **5.730** | **3.898** *(20.0%)* | **19.995** | **14.631** |
+
+> **Ghi chú:** Tổng số hộp phát hiện (Bounding Boxes) được gán nhãn chuẩn xác trên toàn bộ dữ liệu là **34.626 boxes** (19.995 box lửa + 14.631 box khói).
+
+---
+
+### 3.2. Chỉ số Đánh giá Mô hình Chính thức (Official YOLO11n SFD Performance)
+Mô hình suy luận chính thức được đóng gói sẵn trong hệ thống là **YOLO11n Final SFD** (kích thước siêu nhẹ **5.5 MB**, **2.59M tham số**), được tối ưu hóa cho bài toán giám sát liên tục với độ trễ suy luận thấp nhất.
+
+#### Bảng kết quả đánh giá chi tiết:
+| Tập dữ liệu | Phân loại (Class) | Precision (%) | Recall (%) | $mAP_{50}$ (%) | $mAP_{50-95}$ (%) |
+|---|---|:---:|:---:|:---:|:---:|
+| **Validation Set**<br/>*(2.342 ảnh)* | **Khói (`smoke` - Class 0)** | 83.36% | 80.82% | **84.29%** | 52.29% |
+| | **Lửa (`fire` - Class 1)** | 74.09% | 67.60% | **73.03%** | 38.50% |
+| | **Toàn thể (Overall)** | **78.72%** | **74.21%** | **78.66%** | **45.39%** |
+| **Golden Test Set**<br/>*(3.857 ảnh độc lập)* | **Khói (`smoke` - Class 0)** | 83.49% | 81.71% | **85.88%** | 53.50% |
+| | **Lửa (`fire` - Class 1)** | 74.70% | 67.14% | **73.59%** | 38.39% |
+| | **Toàn thể (Overall)** | **79.10%** | **74.43%** | **79.73%** | **45.95%** |
+
+#### Thông số kỹ thuật mô hình:
+- **Tên mô hình:** `final_sfd_yolo11n` (Ultralytics YOLO11n Object Detection)
+- **Kích thước file trọng số:** `5.5 MB` (`best.pt`) — Tích hợp sẵn trong repository
+- **Số lượng tham số (Parameters):** `2.59 triệu`
+- **Khối lượng tính toán (FLOPs):** `6.5 GFLOPs` (tại `imgsz=640`)
+- **Tốc độ suy luận (Inference Latency):** 
+  - GPU NVIDIA CUDA (RTX / T4): **~12 - 15 ms/frame** (~65 - 80 FPS)
+  - CPU thông thường (Intel Core i5 / AMD Ryzen 5): **~40 - 55 ms/frame** (~20 - 25 FPS)
+- **Độ trễ truyền nhận toàn trình (End-to-End Latency qua WebSocket):** **< 50 ms**
+
+---
+
+### 3.3. Cơ chế Lấy mẫu Khung hình (Sampling FPS) & Thuật toán Kích hoạt Cảnh báo
+
+Hệ thống thiết lập cơ chế điều tiết khung hình chuyên biệt cho từng chế độ đầu vào để cân bằng giữa độ nhạy phát hiện, tính tức thời và tải tính toán:
+
+| Chế độ hoạt động | Tốc độ hiển thị gốc (Display FPS) | Tốc độ AI phân tích (Inference FPS) | Tỷ lệ lấy mẫu (với nguồn 30 FPS) | Điều kiện kích hoạt Cảnh báo |
+|---|:---:|:---:|:---:|---|
+| **Video tải lên** *(Offline)* | 24 - 60 FPS | **100% toàn bộ khung hình** | Lấy 30 khung, bỏ 0 khung | Cửa sổ trượt 1.5s (cần $\ge 60\%$ số frame có lửa/khói kéo dài $\ge 0.7\text{s}$) |
+| **Webcam trực tiếp** *(WebSocket)* | **30.0 FPS** (mượt mà) | **2.0 FPS** (1 frame mỗi 500ms) | Lấy 2 khung, bỏ 28 khung | **2 khung hình liên tiếp** ($\ge 0.5\text{s}$) phát hiện ngọn lửa/khói |
+| **Camera IP / CCTV** *(Network)* | 15 - 25 FPS (MJPEG) | **~1.5 FPS** (1 frame mỗi 650ms) | Lấy 1.5 khung, bỏ ~28.5 khung | **2 lần quét liên tiếp** ($\ge 0.65\text{s}$) phát hiện ngọn lửa/khói |
+
+- **Cơ chế chống báo động giả:** Nếu ngọn lửa chỉ lóe lên ở 1 khung hình (do ánh đèn phản chiếu hay tàn thuốc lướt qua) rồi biến mất ở khung tiếp theo, bộ lọc `RealtimeEventTracker` sẽ **tự động reset về 0 ngay lập tức**, hoàn toàn không gửi thông báo sai.
+- **Cơ chế chống spam thông báo Zalo:** Khi đám cháy diễn ra kéo dài, hệ thống áp dụng cơ chế nhắc nhở định kỳ (`REMINDER_INTERVAL_SECONDS = 10s`) — cứ mỗi 10 giây mới gửi 1 tin nhắc nhở kèm ảnh mới nhất. Sau khi ngọn lửa tắt hoàn toàn quá 5 giây (`EVENT_GAP_SECONDS = 5s`), phiên cảnh báo mới được đóng lại.
+
+---
+
+## 🛠️ 4. Công nghệ sử dụng (Tech Stack)
 
 | Phân hệ | Công nghệ / Thư viện | Vai trò trong hệ thống |
 |---|---|---|
@@ -117,7 +177,7 @@ flowchart TD
 
 ---
 
-## ⚙️ 4. Yêu cầu môi trường & Cài đặt
+## ⚙️ 5. Yêu cầu môi trường & Cài đặt
 
 ### Yêu cầu hệ thống:
 - **Hệ điều hành:** Windows 10/11, Linux (Ubuntu 20.04+), hoặc macOS.
@@ -182,7 +242,88 @@ models/final_sfd_yolo11n/
 
 ---
 
-## 🚀 5. Khởi chạy ứng dụng (Quick Start)
+## 🐳 6. Đóng gói & Triển khai bằng Docker (Production Deployment)
+
+Hệ thống được đóng gói hoàn chỉnh thành mô hình Docker Multi-Container chuẩn công nghiệp, sẵn sàng triển khai trên máy chủ cục bộ hoặc Cloud VPS (Ubuntu, Debian, Windows Server):
+
+```mermaid
+flowchart LR
+    Browser["Client Browser (Port 80)"] -->|HTTP / WebSocket| Nginx["flare-frontend (Nginx Alpine)"]
+    Nginx -->|/ (Static Assets)| SPA["React 19 SPA Build"]
+    Nginx -->|/api/* & /api/realtime| Backend["flare-backend (FastAPI + YOLO11n)"]
+    Worker["flare-worker (Video Queue Engine)"] -->|Shared Storage| Volume[("flare-runtime-data Volume")]
+    Backend -->|Shared Storage| Volume
+```
+
+### 5.1. Khởi chạy 1 lệnh duy nhất với Docker Compose
+```bash
+# 1. Tạo file cấu hình từ file mẫu
+cp .env.example .env
+
+# 2. Build image và khởi chạy toàn bộ dịch vụ ngầm
+docker compose up -d --build
+```
+*(Nếu sử dụng phiên bản Docker cũ, sử dụng lệnh `docker-compose up -d --build`)*
+
+Sau khi khởi chạy thành công:
+- **Giao diện Web:** **`http://localhost`** (Cổng 80)
+- **API Health Check:** **`http://localhost:8000/api/health`**
+- **Dữ liệu được bảo toàn:** Cơ sở dữ liệu SQLite, video đã upload, ảnh bằng chứng và khóa mã hóa Bot Zalo được lưu trữ độc lập trong Docker Volume `flare-runtime-data`.
+
+### 5.2. Quản lý và theo dõi nhật ký Container
+```bash
+# Theo dõi log thời gian thực của toàn bộ hệ thống
+docker compose logs -f
+
+# Xem log riêng của tiến trình backend hoặc video worker
+docker compose logs -f backend
+docker compose logs -f worker
+
+# Dừng toàn bộ các dịch vụ
+docker compose down
+
+# Khởi động lại hệ thống
+docker compose restart
+```
+
+### 5.3. Tạo tài khoản Quản trị viên trong môi trường Docker
+Do tài khoản Admin được bảo vệ và chỉ tạo qua giao diện dòng lệnh, bạn thực thi lệnh sau trực tiếp vào container backend:
+```bash
+# Tạo tài khoản Quản trị Vận hành (admin_ops)
+docker exec -it flare-backend python -m backend.app.cli create-admin-ops --username admin_ops --password "YourPassword123"
+
+# Tạo tài khoản Quản trị Mô hình (admin_model)
+docker exec -it flare-backend python -m backend.app.cli create-admin-model --username admin_model --password "YourPassword123"
+```
+*(Bạn cũng có thể bỏ cờ `--password` để nhập mật khẩu tương tác có ẩn ký tự trên terminal).*
+
+---
+
+## 🗄️ 7. Cơ sở Dữ liệu & Xem Sơ đồ Thực thể Liên kết (ERD 21 Bảng) với DBeaver
+
+Cơ sở dữ liệu của hệ thống được thiết kế theo chuẩn quan hệ chặt chẽ (Relational Schema) gồm **21 bảng** được liên kết bằng khóa ngoại (Foreign Keys), ràng buộc toàn vẹn dữ liệu (Constraints) và chỉ mục hiệu năng (Indexes). Hệ thống đã loại bỏ hoàn toàn các bảng cũ (như `telegram_credentials`), chuyển đổi 100% sang nền tảng **Zalo Bot**.
+
+### 6.1. Hướng dẫn mở và xem Sơ đồ ERD trong DBeaver:
+1. Tải và cài đặt phần mềm mã nguồn mở **[DBeaver Community](https://dbeaver.io/download/)**.
+2. Mở DBeaver -> Menu **Database** -> **New Database Connection** -> Chọn **SQLite**.
+3. Tại ô **Path**, bấm **Browse** và chọn file:
+   ```text
+   Real_Time_Smoke_Fire_Detection_YOLO/runtime/db/app.sqlite3
+   ```
+4. Bấm **Finish**. Trong bảng điều hướng bên trái:
+   - Mở rộng kết nối `SQLite@app.sqlite3` -> Nhấp đúp vào thư mục **Tables**.
+   - Chuyển sang tab **Diagram** ở thanh công cụ chính để xem toàn cảnh **Sơ đồ Thực thể Liên kết (ERD)** trực quan với đầy đủ các đường liên kết giữa các bảng.
+
+### 6.2. Phân nhóm các bảng trong hệ thống:
+- **Người dùng & Phân quyền (RBAC):** `users`, `user_roles`, `user_profiles`, `auth_sessions`.
+- **Giám sát Camera IP & Thông báo:** `cameras`, `zalo_credentials`, `alert_events`, `notification_logs`.
+- **Phân tích Video Tải lên:** `video_jobs`, `detections`, `bounding_boxes`, `evidence_snapshots`.
+- **Giám sát Webcam Thời gian thực:** `realtime_sessions`, `realtime_events`, `realtime_evidence`, `realtime_notification_logs`.
+- **Chu trình MLOps & Active Learning:** `feedback`, `feedback_reviews`, `model_versions`, `benchmark_runs`, `benchmark_comparisons`, `retrain_runs`.
+
+---
+
+## 🚀 8. Khởi chạy Thủ công trong Môi trường Dev (Local Development)
 
 Mở các cửa sổ terminal tại thư mục gốc của dự án:
 
@@ -214,18 +355,31 @@ docker compose up -d
 
 ---
 
-## 👤 6. Phân quyền & Khởi tạo tài khoản Quản trị viên
+## 🎨 9. Trải nghiệm Giao diện & Khả năng Tiếp cận (UI/UX & Accessibility)
+
+Giao diện FLARE được thiết kế theo tiêu chuẩn công nghiệp hiện đại, tập trung vào khả năng phát hiện nhanh, công thái học (ergonomics) và độ chính xác cao:
+
+- 🌓 **Chế độ Sáng / Tối (Light & Dark Mode):** Nút chuyển đổi nhanh trên thanh điều hướng (`TopNavbar`) cho phép người dùng tùy biến giao diện phù hợp với điều kiện ánh sáng xung quanh. Mặc định là Dark Slate tối ưu cho phòng điều khiển an ninh (SOC), và Light Theme thanh lịch cho môi trường văn phòng. Lựa chọn được tự động lưu vào `localStorage` (`theme`).
+- 🌐 **Hỗ trợ Song ngữ Toàn diện (Vietnamese & English):** Tích hợp từ điển đa ngôn ngữ (`i18n.ts`), chuyển đổi 1-chạm giữa Tiếng Việt và Tiếng Anh trên toàn bộ hệ thống (Landing Page, Bảng điều khiển, Hướng dẫn, và Form nhập liệu).
+- 🔥 **Linh vật Mascot Bé Lửa & Trang Giới thiệu (Landing Page):** Trang chủ với video Mascot ngọn lửa hoạt hình định dạng WebM trong suốt, giới thiệu chi tiết kiến trúc, các cột mốc công nghệ và nút truy cập nhanh tính năng.
+- 🎯 **Mã màu ngữ nghĩa nghiêm ngặt (Safety-First UX):** 
+  - **Lửa (`lua` - Class 1):** Màu đỏ cam cảnh báo khẩn (`#d95143`), độ tương phản cao.
+  - **Khói (`khoi` - Class 0):** Màu xanh dương nhận diện đặc thù (`#3f8de7`), phân biệt rõ với lửa.
+
+---
+
+## 👤 10. Phân quyền & Khởi tạo tài khoản Quản trị viên
 
 Hệ thống thiết lập nguyên tắc bảo mật: **Tài khoản quản trị viên không được phép đăng ký qua giao diện Web**. Chúng được tạo riêng biệt thông qua công cụ dòng lệnh (CLI):
 
 ```powershell
 # 1. Tạo tài khoản Quản trị Vận hành (admin_ops)
-.\.venv\Scripts\python.exe -m backend.app.cli create-admin-ops --username admin_ops
+.\.venv\Scripts\python.exe -m backend.app.cli create-admin-ops --username admin_ops --password "YourPassword123"
 
 # 2. Tạo tài khoản Quản trị Mô hình (admin_model)
-.\.venv\Scripts\python.exe -m backend.app.cli create-admin-model --username admin_model
+.\.venv\Scripts\python.exe -m backend.app.cli create-admin-model --username admin_model --password "YourPassword123"
 ```
-*(Mật khẩu sẽ được yêu cầu nhập bảo mật trực tiếp trên terminal).*
+*(Bạn cũng có thể bỏ cờ `--password` để nhập mật khẩu có ẩn ký tự trực tiếp trên terminal).*
 
 ### Ma trận phân quyền hệ thống:
 | Tính năng | Khách (`guest`) | Người dùng (`user`) | Vận hành (`admin_ops`) | Mô hình (`admin_model`) |
@@ -246,7 +400,7 @@ Hệ thống thiết lập nguyên tắc bảo mật: **Tài khoản quản tr�
 
 ---
 
-## 📱 7. Hướng dẫn kết nối Bot Zalo Cảnh báo
+## 📱 11. Hướng dẫn kết nối Bot Zalo Cảnh báo
 
 Hệ thống hỗ trợ gửi cảnh báo tức thì kèm ảnh minh chứng qua Zalo theo quy trình 6 bước chính thức:
 1. Mở ứng dụng Zalo trên điện thoại hoặc máy tính -> Tìm kiếm **Zalo Bot Manager**.
@@ -258,7 +412,7 @@ Hệ thống hỗ trợ gửi cảnh báo tức thì kèm ảnh minh chứng qua
 
 ---
 
-## 📹 8. Hướng dẫn kết nối Camera IP & Biến Điện thoại thành Camera
+## 📹 12. Hướng dẫn kết nối Camera IP & Biến Điện thoại thành Camera
 
 Hệ thống cho phép kết nối song song nhiều Camera IP hoặc biến smartphone Android/iOS thành camera phát hiện cháy nổ từ xa:
 
@@ -280,7 +434,7 @@ Hệ thống cho phép kết nối song song nhiều Camera IP hoặc biến sma
 
 ---
 
-## 🔄 9. Chu trình MLOps Khép kín & Kiểm định Mô hình
+## 🔄 13. Chu trình MLOps Khép kín & Kiểm định Mô hình
 
 ```mermaid
 sequenceDiagram
@@ -313,7 +467,7 @@ sequenceDiagram
 
 ---
 
-## 🤖 10. Trợ lý Thông minh Flare AI (Actionable Local RAG Co-pilot)
+## 🤖 14. Trợ lý Thông minh Flare AI (Actionable Local RAG Co-pilot)
 
 Hệ thống tích hợp trợ lý ảo thông minh hoạt động độc lập qua Chat Widget đóng gói chuẩn Shadow DOM, mang lại trải nghiệm hỗ trợ và tương tác thời gian thực vượt trội:
 
@@ -348,7 +502,7 @@ Flare AI không dừng lại ở việc đọc tài liệu thụ động mà có
 
 ---
 
-## 🔒 11. Cam kết Bảo mật & Quyền riêng tư (Security & Privacy)
+## 🔒 15. Cam kết Bảo mật & Quyền riêng tư (Security & Privacy)
 
 - **Nguyên tắc riêng tư Webcam & Camera IP:** Hệ thống **tuyệt đối không ghi hình lén hoặc lưu trữ luồng video trực tiếp** của người dùng. Khung hình chỉ được nạp lên bộ nhớ RAM để suy luận từng frame và giải phóng ngay sau đó. Quản trị viên vận hành (`admin_ops`) **không có quyền xem live stream** từ camera hay webcam của người dùng; chỉ ảnh chụp đóng băng tại đúng khoảnh khắc chốt cảnh báo cháy thật (kèm bounding box) mới được gửi về hệ thống để phục vụ điều phối cứu nạn khẩn cấp.
 - **Ẩn thông tin kết nối nhạy cảm:** Địa chỉ IP / URL camera trên giao diện người dùng được mã hóa hiển thị dạng bảo mật (`••••••••••••`) kèm nút con mắt (👁️) để chống nhìn trộm màn hình.
@@ -357,7 +511,7 @@ Flare AI không dừng lại ở việc đọc tài liệu thụ động mà có
 
 ---
 
-## 📂 12. Cấu trúc thư mục dự án
+## 📂 16. Cấu trúc thư mục dự án
 
 ```text
 Real_Time_Smoke_Fire_Detection_YOLO/
@@ -368,7 +522,7 @@ Real_Time_Smoke_Fire_Detection_YOLO/
 │   │   ├── benchmark_service.py # Dịch vụ kiểm định đối soát trên Golden Test Set (3.857 ảnh)
 │   │   ├── mlflow_service.py    # Dịch vụ kết nối DagsHub MLflow Model Registry
 │   │   ├── retrain_service.py   # Dịch vụ đóng gói dữ liệu phản hồi & kích hoạt Kaggle GPU API
-│   │   ├── worker.py            # Tiến trình ngầm xử lý phân tích và xuất video MP4
+│   │   ├── worker/              # Tiến trình ngầm xử lý phân tích và xuất video MP4
 │   │   ├── bootstrap.py         # Khởi tạo CSDL SQLite và nạp baseline model
 │   │   ├── cli.py               # Lệnh dòng lệnh quản trị (tạo tài khoản admin)
 │   │   ├── config.py            # Cấu hình biến môi trường và runtime paths
@@ -376,26 +530,34 @@ Real_Time_Smoke_Fire_Detection_YOLO/
 │   │   ├── security.py          # Module mã hóa Argon2id & Fernet
 │   │   └── zalo.py              # Tích hợp Zalo Bot Notification API
 │   ├── tests/                   # Bộ kiểm thử tự động pytest (cameras, benchmark, retrain, auth)
+│   ├── Dockerfile               # Dockerfile tối ưu hóa cho Backend & Worker
 │   └── requirements.txt         # Danh mục thư viện Python backend
 ├── frontend/
 │   ├── public/
+│   │   ├── mascot_avatar.png    # Avatar robot Bé Lửa
 │   │   ├── mascot_flare.webm    # Mascot hoạt hình định dạng WebM trong suốt
 │   │   └── widget.js            # Bundle widget trợ lý ảo Flare AI (Local RAG)
 │   ├── src/
 │   │   ├── AnnotationEditor.tsx # Canvas SVG gán nhãn và chỉnh sửa Bounding Box
 │   │   ├── App.tsx              # Component trung tâm và điều phối giao diện 3 phân hệ
+│   │   ├── AuthModal.tsx        # Popup đăng nhập / đăng ký nổi bật
+│   │   ├── Footer.tsx           # Chân trang thông tin đề tài, tiêu chuẩn PCCC & liên hệ
+│   │   ├── LandingPageView.tsx  # Trang chủ giới thiệu tính năng người dùng & CTA
+│   │   ├── TopNavbar.tsx        # Thanh điều hướng trên cùng, chuyển theme & ngôn ngữ
+│   │   ├── i18n.ts              # Từ điển song ngữ Tiếng Việt & Tiếng Anh
 │   │   ├── api.ts               # HTTP client kết nối backend API
-│   │   ├── styles.css           # Design Tokens & Stylesheet Dark Slate SOC
+│   │   ├── styles.css           # Design Tokens & Stylesheet Dark/Light Theme
 │   │   └── types.ts             # Định nghĩa kiểu dữ liệu TypeScript
+│   ├── Dockerfile               # Multi-stage Dockerfile cho Frontend
+│   ├── nginx.conf               # Cấu hình Nginx reverse proxy API & WebSocket
 │   ├── package.json
 │   └── vite.config.ts
 ├── models/
 │   └── final_sfd_yolo11n/       # Checkpoint khởi đầu và metadata mô hình Baseline
-├── notebooks/
-│   ├── data_preprocessing/      # Phân tích khám phá EDA và gộp dữ liệu FinalSFD
-│   └── model_training/          # Huấn luyện YOLO11n trên Kaggle GPU và khảo sát NMS IoU
 ├── data/
 │   └── test_benchmark/          # Cấu trúc thư mục Golden Test Set kiểm định đối soát
+├── docker-compose.yml           # Khởi chạy 1 lệnh cụm Frontend, Backend và Worker
+├── .dockerignore                # Loại trừ file nhạy cảm và cache khi đóng gói Docker
 ├── .env.example                 # Mẫu cấu hình biến môi trường
 ├── .gitignore                   # Quy tắc loại trừ tệp nhạy cảm và checkpoint nặng
 └── README.md                    # Tài liệu kỹ thuật chính của dự án
@@ -403,8 +565,8 @@ Real_Time_Smoke_Fire_Detection_YOLO/
 
 ---
 
-## 📜 13. Giấy phép & Tác giả
+## 📜 17. Giấy phép & Tác giả
 
 - **Đồ án Khóa luận tốt nghiệp:** Hệ thống phát hiện hỏa hoạn thời gian thực bằng YOLO11 kết hợp MLOps và Trợ lý AI PCCC (Real-Time Smoke & Fire Detection System).
-- **Tác giả:** Nguyễn Thanh Quyền (`quyen123`)
+- **Tác giả:** Nguyễn Thanh Quyền
 - **Giấy phép:** [MIT License](LICENSE)
