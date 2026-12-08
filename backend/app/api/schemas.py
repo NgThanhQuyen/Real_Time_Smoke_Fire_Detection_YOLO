@@ -114,6 +114,7 @@ class CameraCreateInput(BaseModel):
     stream_url: str = Field(min_length=5, max_length=500)
     snapshot_url: str | None = Field(default=None, max_length=500)
     enabled: bool = True
+    rotation: Literal[0, 90, 180, 270] = 0
 
     @field_validator("name", "location", "stream_url", "snapshot_url")
     @classmethod
@@ -127,6 +128,7 @@ class CameraUpdateInput(BaseModel):
     stream_url: str | None = Field(default=None, min_length=5, max_length=500)
     snapshot_url: str | None = Field(default=None, max_length=500)
     enabled: bool | None = None
+    rotation: Literal[0, 90, 180, 270] | None = None
 
     @field_validator("name", "location", "stream_url", "snapshot_url")
     @classmethod

@@ -10,7 +10,7 @@
  * ==============================================================================
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Area, User } from "./types";
 import type { Language } from "./i18n";
 import { translations } from "./i18n";
@@ -40,6 +40,7 @@ export function TopNavbar({
 }: TopNavbarProps) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
 
   const t = translations[lang] || translations.vi;
 
@@ -56,6 +57,28 @@ export function TopNavbar({
     handleScroll();
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      if (headerRef.current && !headerRef.current.contains(event.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside, { passive: true });
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [mobileMenuOpen]);
 
   const isOpsAdmin = user?.roles.includes("admin_ops");
   const isModelAdmin = user?.roles.includes("admin_model");
@@ -304,14 +327,23 @@ export function TopNavbar({
   };
 
   return (
-    <header className={`top-navbar ${isScrolled ? "scrolled" : ""}`}>
+    <header ref={headerRef} className={`top-navbar ${isScrolled ? "scrolled" : ""}`}>
       <div className="navbar-container">
         {/* Brand Logo & Name */}
         <div
           className="navbar-brand"
           onClick={() => {
+            setMobileMenuOpen(false);
             onSelectArea("home");
             window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setMobileMenuOpen(false);
+              onSelectArea("home");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }
           }}
           role="button"
           tabIndex={0}
@@ -449,6 +481,7 @@ export function TopNavbar({
             className="navbar-mobile-toggle"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label={t.mobile_menu}
+            aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? (
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -469,6 +502,19 @@ export function TopNavbar({
       {/* Mobile Drawer Menu */}
       {mobileMenuOpen && (
         <div className="mobile-nav-drawer">
+          {user && (
+            <div className="mobile-drawer-user">
+              <div className="navbar-avatar" aria-hidden="true">
+                {(user.profile.full_name || user.username).charAt(0).toUpperCase()}
+              </div>
+              <div className="mobile-drawer-user-info">
+                <strong>{user.profile.full_name || user.username}</strong>
+                <span>
+                  {isStaff ? (isOpsAdmin ? t.ops_role_label : t.model_role_label) : t.user_role_label}
+                </span>
+              </div>
+            </div>
+          )}
           <nav aria-label={t.mobile_menu}>
             {navItems.map((item) => (
               <button
@@ -481,7 +527,7 @@ export function TopNavbar({
                 <span>{item.label}</span>
               </button>
             ))}
-            {!user && (
+            {!user ? (
               <button
                 type="button"
                 className="mobile-nav-item auth-action"
@@ -496,6 +542,22 @@ export function TopNavbar({
                   <line x1="15" y1="12" x2="3" y2="12"/>
                 </svg>
                 <span>{t.sign_in}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="mobile-nav-item logout-action"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onLogout();
+                }}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                  <polyline points="16 17 21 12 16 7"/>
+                  <line x1="21" y1="12" x2="9" y2="12"/>
+                </svg>
+                <span>{t.sign_out}</span>
               </button>
             )}
           </nav>

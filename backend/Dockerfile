@@ -11,11 +11,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Install system dependencies required for OpenCV, FFmpeg, and health checks
+# Install system dependencies required for OpenCV, FFmpeg, Vietnamese Unicode fonts, and health checks
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libgl1 \
     libglib2.0-0 \
+    fonts-dejavu-core \
     curl \
     && rm -rf /var/lib/apt/lists/*
 

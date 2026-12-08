@@ -1198,6 +1198,7 @@ function CameraCard({
   onToggleScan,
   onEdit,
   onDelete,
+  onRotate,
   onFireStatusChange,
 }: {
   camera: CameraItem;
@@ -1205,6 +1206,7 @@ function CameraCard({
   onToggleScan: (id: string) => void;
   onEdit: (camera: CameraItem) => void;
   onDelete: (id: string) => void;
+  onRotate: (camera: CameraItem) => Promise<void>;
   onFireStatusChange: (id: string, hasFire: boolean, name: string) => void;
 }) {
   const [useProxy, setUseProxy] = useState(false);
@@ -1213,15 +1215,29 @@ function CameraCard({
   const [lastResult, setLastResult] = useState<CameraScanResult | null>(null);
   const [scanError, setScanError] = useState("");
   const [testing, setTesting] = useState(false);
+  const [rotating, setRotating] = useState(false);
   const [testResult, setTestResult] = useState<CameraTestResult | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showHud, setShowHud] = useState(true);
+  const [streamDims, setStreamDims] = useState<{ w: number; h: number } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const isScanningRef = useRef(isScanning);
   const busyRef = useRef(false);
+  const rotation = camera.rotation ?? 0;
+
+  useEffect(() => {
+    setStreamDims(null);
+    setStreamError(false);
+    setLastResult(null);
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }, [rotation, camera.stream_url]);
 
   useEffect(() => {
     function onFsChange() {
@@ -1260,30 +1276,47 @@ function CameraCard({
     if (!canvas || !img) return;
 
     const rect = img.getBoundingClientRect();
-    const displayW = Math.round(rect.width);
-    const displayH = Math.round(rect.height);
+    const containerW = Math.round(rect.width);
+    const containerH = Math.round(rect.height);
 
-    if (displayW <= 0 || displayH <= 0) return;
+    if (containerW <= 0 || containerH <= 0) return;
 
-    if (canvas.width !== displayW || canvas.height !== displayH) {
-      canvas.width = displayW;
-      canvas.height = displayH;
+    if (canvas.width !== containerW || canvas.height !== containerH) {
+      canvas.width = containerW;
+      canvas.height = containerH;
     }
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    ctx.clearRect(0, 0, displayW, displayH);
+    ctx.clearRect(0, 0, containerW, containerH);
 
-    const scaleX = displayW / (result.width || displayW);
-    const scaleY = displayH / (result.height || displayH);
+    // Tính vùng hiển thị thực tế của object-fit: contain để khung dọc/ngang đều vẽ box chính xác
+    const srcW = result.width || img.naturalWidth || containerW;
+    const srcH = result.height || img.naturalHeight || containerH;
+    const srcRatio = srcW / srcH;
+    const boxRatio = containerW / containerH;
+    let drawW = containerW;
+    let drawH = containerH;
+    let offsetX = 0;
+    let offsetY = 0;
+    if (srcRatio > boxRatio) {
+      drawH = containerW / srcRatio;
+      offsetY = (containerH - drawH) / 2;
+    } else {
+      drawW = containerH * srcRatio;
+      offsetX = (containerW - drawW) / 2;
+    }
+
+    const scaleX = drawW / srcW;
+    const scaleY = drawH / srcH;
 
     for (const det of result.detections) {
       const [x1_raw, y1_raw, x2_raw, y2_raw] = det.xyxy;
-      const x1 = Math.max(0, x1_raw * scaleX);
-      const y1 = Math.max(0, y1_raw * scaleY);
-      const x2 = Math.min(displayW, x2_raw * scaleX);
-      const y2 = Math.min(displayH, y2_raw * scaleY);
+      const x1 = Math.max(offsetX, offsetX + x1_raw * scaleX);
+      const y1 = Math.max(offsetY, offsetY + y1_raw * scaleY);
+      const x2 = Math.min(offsetX + drawW, offsetX + x2_raw * scaleX);
+      const y2 = Math.min(offsetY + drawH, offsetY + y2_raw * scaleY);
       const w = Math.max(2, x2 - x1);
       const h = Math.max(2, y2 - y1);
 
@@ -1386,9 +1419,28 @@ function CameraCard({
     }
   }
 
-  const streamSrc = useProxy
-    ? `/api/cameras/${camera.id}/stream?_k=${reloadKey}`
+  const effectiveUseProxy = useProxy || rotation !== 0;
+  const streamSrc = effectiveUseProxy
+    ? `/api/cameras/${camera.id}/stream?r=${rotation}&_k=${reloadKey}`
     : `${camera.stream_url}`;
+
+  const feedAspectRatio = lastResult?.width && lastResult?.height
+    ? `${lastResult.width} / ${lastResult.height}`
+    : streamDims
+      ? `${streamDims.w} / ${streamDims.h}`
+      : rotation === 90 || rotation === 270
+        ? "9 / 16"
+        : "16 / 9";
+
+  async function handleQuickRotate() {
+    if (rotating) return;
+    setRotating(true);
+    try {
+      await onRotate(camera);
+    } finally {
+      setRotating(false);
+    }
+  }
 
   const hasFire = Boolean(lastResult?.has_fire);
   const hasSmoke = Boolean(lastResult?.has_smoke);
@@ -1411,6 +1463,19 @@ function CameraCard({
         </div>
 
         <div className="camera-card-top-actions">
+          <button
+            type="button"
+            className={`card-action-icon-btn ${rotation !== 0 ? "active" : ""}`}
+            onClick={handleQuickRotate}
+            disabled={rotating}
+            title={`Xoay khung hình 90° (hiện tại: ${rotation}°)`}
+            aria-label={`Xoay khung hình 90° (hiện tại: ${rotation}°)`}
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+          </button>
           <button
             type="button"
             className={`card-action-icon-btn ${showHud ? "active" : ""}`}
@@ -1498,7 +1563,11 @@ function CameraCard({
         </div>
       )}
 
-      <div ref={feedContainerRef} className={`camera-feed-container ${isFullscreen ? "is-fullscreen" : ""}`}>
+      <div
+        ref={feedContainerRef}
+        className={`camera-feed-container ${isFullscreen ? "is-fullscreen" : ""}`}
+        style={isFullscreen ? undefined : { aspectRatio: feedAspectRatio }}
+      >
         {!streamError ? (
           <img
             key={`${streamSrc}-${reloadKey}`}
@@ -1507,8 +1576,18 @@ function CameraCard({
             alt={`Luồng trực tiếp ${camera.name}`}
             className="camera-video-stream"
             crossOrigin="anonymous"
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                setStreamDims((prev) =>
+                  prev && prev.w === el.naturalWidth && prev.h === el.naturalHeight
+                    ? prev
+                    : { w: el.naturalWidth, h: el.naturalHeight }
+                );
+              }
+            }}
             onError={() => {
-              if (!useProxy) {
+              if (!effectiveUseProxy) {
                 setUseProxy(true);
               } else {
                 setStreamError(true);
@@ -1561,7 +1640,7 @@ function CameraCard({
         {showHud && (
           <div className="camera-osd-telemetry">
             <div className="osd-line"><span>MODEL:</span> <strong>YOLOv11n Fire/Smoke</strong></div>
-            <div className="osd-line"><span>CONF:</span> <strong>≥0.25 (IoU 0.45)</strong></div>
+            <div className="osd-line"><span>CONF:</span> <strong>≥0.35 (IoU 0.50)</strong></div>
             {lastResult && (
               <>
                 <div className="osd-line"><span>LATENCY:</span> <strong>{lastResult.latency_ms} ms</strong></div>
@@ -1611,7 +1690,8 @@ function CameraCard({
           <span className="camera-url-hint" title={camera.stream_url}>
             {camera.stream_url.replace(/^https?:\/\//, "")}
           </span>
-          {useProxy && <span className="proxy-tag" title="Đang truyền qua máy chủ FLARE Proxy">Proxy</span>}
+          {effectiveUseProxy && <span className="proxy-tag" title="Đang truyền qua máy chủ FLARE Proxy">Proxy</span>}
+          {rotation !== 0 && <span className="proxy-tag" title="Góc xoay khung hình đang bật">{rotation}°</span>}
         </div>
         <div className="footer-right">
           <button
@@ -1651,7 +1731,7 @@ function CameraModal({
 }: {
   camera: CameraItem | null;
   onClose: () => void;
-  onSave: (data: { name: string; location: string; stream_url: string; enabled: boolean }) => Promise<void>;
+  onSave: (data: { name: string; location: string; stream_url: string; enabled: boolean; rotation: number }) => Promise<void>;
   prefill?: { name?: string; location?: string; stream_url?: string } | null;
 }) {
   const isEditing = Boolean(camera && camera.id);
@@ -1659,6 +1739,7 @@ function CameraModal({
   const [location, setLocation] = useState(camera?.location || prefill?.location || "");
   const [streamUrl, setStreamUrl] = useState(camera?.stream_url || prefill?.stream_url || "");
   const [enabled, setEnabled] = useState(camera?.enabled ?? true);
+  const [rotation, setRotation] = useState<number>(camera?.rotation ?? 0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -1683,6 +1764,7 @@ function CameraModal({
         location: location.trim(),
         stream_url: streamUrl.trim(),
         enabled,
+        rotation,
       });
       onClose();
     } catch (err) {
@@ -1771,6 +1853,30 @@ function CameraModal({
           <p className="small muted">
             Nhập địa chỉ IPv4 hiển thị trên ứng dụng <strong>IP Webcam</strong> (ví dụ: <code>http://192.168.1.100:8080</code>) hoặc URL RTSP/HTTP của camera. Thiết bị camera và máy tính cần kết nối chung một mạng Wi-Fi hoặc mạng nội bộ (LAN). Hệ thống sẽ tự động liên kết luồng trực tiếp và chụp ảnh phục vụ nhận diện AI.
           </p>
+
+          <div className="field-block">
+            <span className="field-label">Góc xoay khung hình</span>
+            <div className="rotation-pill-group" role="group" aria-label="Góc xoay khung hình">
+              {[
+                { val: 0, label: "0° (Gốc)" },
+                { val: 90, label: "90° (Đứng)" },
+                { val: 180, label: "180° (Lật)" },
+                { val: 270, label: "270° (Đứng)" },
+              ].map((opt) => (
+                <button
+                  key={opt.val}
+                  type="button"
+                  className={`rotation-pill-btn ${rotation === opt.val ? "active" : ""}`}
+                  onClick={() => setRotation(opt.val)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <p className="small muted">
+              Chọn 90° hoặc 270° nếu đặt điện thoại quay dọc nhưng luồng hiển thị bị nằm ngang.
+            </p>
+          </div>
 
           <label className="checkbox-row">
             <input
@@ -1949,7 +2055,7 @@ function CamerasView() {
     }
   }
 
-  async function handleSaveCamera(data: { name: string; location: string; stream_url: string; enabled: boolean }) {
+  async function handleSaveCamera(data: { name: string; location: string; stream_url: string; enabled: boolean; rotation: number }) {
     if (modalCamera && modalCamera !== "new") {
       const updated = await api<CameraItem>(`/api/cameras/${modalCamera.id}`, json("PATCH", data));
       setCameras((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
@@ -1958,6 +2064,16 @@ function CamerasView() {
       const created = await api<CameraItem>("/api/cameras", json("POST", data));
       setCameras((prev) => [created, ...prev]);
       notice.success(`Đã thêm camera "${created.name}".`);
+    }
+  }
+
+  async function handleRotateCamera(cam: CameraItem) {
+    const nextRotation = ((cam.rotation ?? 0) + 90) % 360;
+    try {
+      const updated = await api<CameraItem>(`/api/cameras/${cam.id}`, json("PATCH", { rotation: nextRotation }));
+      setCameras((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    } catch (err) {
+      notice.fail(err);
     }
   }
 
@@ -2147,6 +2263,7 @@ function CamerasView() {
               onToggleScan={handleToggleScan}
               onEdit={(cam) => setModalCamera(cam)}
               onDelete={handleDeleteCamera}
+              onRotate={handleRotateCamera}
               onFireStatusChange={handleFireStatusChange}
             />
           ))}
@@ -2482,6 +2599,12 @@ function EventsView() {
   const [dateTo, setDateTo] = useState("");
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<AdminJob | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<AdminEvent | null>(null);
+  const [feedbackType, setFeedbackType] = useState<"false_positive" | "false_negative" | "wrong_class" | "wrong_box">("false_positive");
+  const [expectedClass, setExpectedClass] = useState(0);
+  const [comment, setComment] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const modalNotice = useMessage();
   const notice = useMessage();
   useEffect(() => {
     let active = true;
@@ -2500,21 +2623,141 @@ function EventsView() {
     if (!selectedJobId) { setSelectedJob(null); return; }
     api<AdminJob>(`/api/admin/jobs/${selectedJobId}`).then(setSelectedJob).catch(notice.fail);
   }, [selectedJobId]);
+
+  function openEventDetail(item: AdminEvent) {
+    setSelectedEvent(item);
+    setFeedbackType("false_positive");
+    setExpectedClass(item.class_id === 0 ? 1 : 0);
+    setComment("");
+    modalNotice.clear();
+  }
+
+  async function submitEventFeedback(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selectedEvent) return;
+    setSubmitting(true);
+    modalNotice.clear();
+    const endpoint =
+      selectedEvent.source_type === "video"
+        ? `/api/admin/events/${selectedEvent.id}/feedback`
+        : `/api/admin/realtime-events/${selectedEvent.id}/feedback`;
+    try {
+      await api(endpoint, json("POST", {
+        type: feedbackType,
+        expected_class: feedbackType === "false_negative" || feedbackType === "wrong_class" ? expectedClass : null,
+        comment: comment.trim() || "Admin vận hành báo cảnh báo sai từ luồng cảnh báo.",
+      }));
+      setEvents((items) =>
+        items.map((item) =>
+          item.id === selectedEvent.id ? { ...item, reported_feedback_status: "pending" } : item
+        )
+      );
+      setSelectedEvent(null);
+      notice.success("Đã gửi báo cáo sai kèm ảnh minh chứng cho admin mô hình kiểm duyệt.");
+    } catch (reason) {
+      modalNotice.fail(reason);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function feedbackBadgeText(status?: string | null) {
+    if (status === "pending") return "Đã báo cáo sai (Chờ duyệt)";
+    if (status === "accepted") return "Đã duyệt đưa vào dữ liệu";
+    if (status === "rejected") return "Báo cáo đã từ chối";
+    return null;
+  }
+
   return <div className="page">
-    <div className="page-header"><div><p className="eyebrow">Quản trị vận hành</p><h1>Luồng cảnh báo</h1><p className="muted">Sự kiện từ camera giám sát, webcam realtime và video tải lên, mới nhất ở trên.</p></div><span className="count-label">{events.length} sự kiện gần đây</span></div>
+    <div className="page-header"><div><p className="eyebrow">Quản trị vận hành</p><h1>Luồng cảnh báo</h1><p className="muted">Sự kiện từ camera giám sát, webcam realtime và video tải lên, mới nhất ở trên. Bấm vào từng cảnh báo để xem chi tiết hoặc báo cáo sai.</p></div><span className="count-label">{events.length} sự kiện gần đây</span></div>
     <Notice message={notice.message} error={notice.error} />
     <div className="date-filter"><label>Từ ngày<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label><label>Đến ngày<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label><button className="text-button" onClick={() => { setDateFrom(""); setDateTo(""); }}>Xóa lọc</button></div>
-    <div className="event-feed">{events.length ? events.map((item) => <article className={`event-row ${item.class_id === 1 ? "fire-event" : "smoke-event"}`} key={item.id}>
-      <div className={`event-accent ${item.class_id === 1 ? "fire" : "smoke"}`} />
-      {item.evidence_url && <img src={item.evidence_url} alt={`Khung hình phát hiện ${className(item.class_id)}`} />}
-      <div className="event-body"><div className="event-topline"><span className="eyebrow">{className(item.class_id)} · {item.source_type === "camera" ? "Camera giám sát" : item.source_type === "webcam" ? "Webcam realtime" : "Video tải lên"}</span><time>{formatDate(item.created_at)}</time></div>
-        <h2>{item.contact.full_name || item.username}</h2>
-        <p><strong>{item.video_name}</strong> · {formatVideoTime(item.start_ms)} – {formatVideoTime(item.end_ms)} · độ tin cậy cao nhất {Math.round(item.peak_confidence * 100)}%</p>
-        <p className="muted">{item.contact.phone || "Chưa có số điện thoại"} · {item.contact.address || "Chưa có địa chỉ"}</p>
-        <small>Zalo: {item.notification_status === "sent" ? "Đã gửi" : item.notification_status === "pending" ? "Đang chờ gửi" : item.notification_status === "failed" ? "Gửi thất bại" : item.notification_status === "skipped" ? "Chưa cấu hình bot" : "Chưa cấu hình"}</small>
-        {item.job_id && <div><button className="text-button" onClick={() => setSelectedJobId(item.job_id)}>Xem thông tin video</button></div>}
+    <div className="event-feed">{events.length ? events.map((item) => {
+      const fbLabel = feedbackBadgeText(item.reported_feedback_status);
+      return <article
+        className={`event-row clickable ${item.class_id === 1 ? "fire-event" : "smoke-event"}`}
+        key={item.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => openEventDetail(item)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openEventDetail(item);
+          }
+        }}
+      >
+        <div className={`event-accent ${item.class_id === 1 ? "fire" : "smoke"}`} />
+        {item.evidence_url && <img src={item.evidence_url} alt={`Khung hình phát hiện ${className(item.class_id)}`} />}
+        <div className="event-body"><div className="event-topline"><span className="eyebrow">{className(item.class_id)} · {item.source_type === "camera" ? "Camera giám sát" : item.source_type === "webcam" ? "Webcam realtime" : "Video tải lên"}</span><time>{formatDate(item.created_at)}</time></div>
+          <h2>{item.contact.full_name || item.username}</h2>
+          <p><strong>{item.video_name}</strong> · {formatVideoTime(item.start_ms)} – {formatVideoTime(item.end_ms)} · độ tin cậy cao nhất {Math.round(item.peak_confidence * 100)}%</p>
+          <p className="muted">{item.contact.phone || "Chưa có số điện thoại"} · {item.contact.address || "Chưa có địa chỉ"}</p>
+          <small>Zalo: {item.notification_status === "sent" ? "Đã gửi" : item.notification_status === "pending" ? "Đang chờ gửi" : item.notification_status === "failed" ? "Gửi thất bại" : item.notification_status === "skipped" ? "Chưa cấu hình bot" : "Chưa cấu hình"}</small>
+          <div className="event-actions" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="text-button" onClick={() => openEventDetail(item)}>
+              {item.reported_feedback_status === "pending" ? "Xem chi tiết" : "Xem & Báo cáo sai"}
+            </button>
+            {item.job_id && <button type="button" className="text-button" onClick={() => setSelectedJobId(item.job_id)}>Xem thông tin video</button>}
+            {fbLabel && <span className={`event-feedback-badge ${item.reported_feedback_status}`}>{fbLabel}</span>}
+          </div>
+        </div>
+      </article>;
+    }) : <p className="empty-state">Chưa có sự kiện nào từ các video đã xử lý.</p>}</div>
+    {selectedEvent && <div className="modal-backdrop" onClick={() => setSelectedEvent(null)}><section className="modal admin-event-modal" onClick={(event) => event.stopPropagation()}>
+      <div className="modal-head">
+        <div>
+          <p className="eyebrow">{className(selectedEvent.class_id)} · {selectedEvent.source_type === "camera" ? "Camera giám sát" : selectedEvent.source_type === "webcam" ? "Webcam realtime" : "Video tải lên"}</p>
+          <h2>{selectedEvent.video_name}</h2>
+        </div>
+        <button type="button" className="text-button" onClick={() => setSelectedEvent(null)}>Đóng</button>
       </div>
-    </article>) : <p className="empty-state">Chưa có sự kiện nào từ các video đã xử lý.</p>}</div>
+      <Notice message={modalNotice.message} error={modalNotice.error} />
+      {selectedEvent.evidence_url ? (
+        <img className="admin-event-modal-img" src={selectedEvent.evidence_url} alt={`Khung hình minh chứng ${className(selectedEvent.class_id)}`} />
+      ) : (
+        <p className="empty-state">Sự kiện này chưa có ảnh minh chứng đính kèm.</p>
+      )}
+      <div className="admin-event-meta">
+        <p><strong>Tài khoản:</strong> {selectedEvent.contact.full_name || selectedEvent.username} ({selectedEvent.username})</p>
+        <p className="muted">{selectedEvent.contact.phone || "Chưa có SĐT"} · {selectedEvent.contact.address || "Chưa có địa chỉ"}</p>
+        <p><strong>Thời điểm:</strong> {formatDate(selectedEvent.created_at)} · Độ tin cậy cao nhất {Math.round(selectedEvent.peak_confidence * 100)}%</p>
+        {selectedEvent.job_id && (
+          <p><button type="button" className="text-button" onClick={() => { const jId = selectedEvent.job_id; setSelectedEvent(null); setSelectedJobId(jId); }}>Mở video kết quả</button></p>
+        )}
+      </div>
+      {selectedEvent.reported_feedback_status === "pending" && (
+        <p className="notice success">Sự kiện này đã được báo cáo sai và đang nằm trong hàng đợi kiểm duyệt của Admin Model.</p>
+      )}
+      <form onSubmit={submitEventFeedback}>
+        <label>Vấn đề phát hiện
+          <select value={feedbackType} onChange={(e) => setFeedbackType(e.target.value as typeof feedbackType)}>
+            <option value="false_positive">Phát hiện nhầm (không có lửa/khói)</option>
+            <option value="wrong_class">Sai loại (nhầm giữa Khói và Lửa)</option>
+            <option value="wrong_box">Sai vị trí box</option>
+            <option value="false_negative">Bỏ sót lửa hoặc khói khác</option>
+          </select>
+        </label>
+        {(feedbackType === "false_negative" || feedbackType === "wrong_class") && (
+          <label>Loại đúng
+            <select value={expectedClass} onChange={(e) => setExpectedClass(Number(e.target.value))}>
+              <option value={0}>Khói</option>
+              <option value={1}>Lửa</option>
+            </select>
+          </label>
+        )}
+        <label>Mô tả thêm
+          <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} placeholder="Ví dụ: nhận diện nhầm bàn tay người hoặc ánh đèn thành khói." />
+        </label>
+        <p className="small muted">Ảnh minh chứng sẽ được chuyển sang hàng đợi của Admin Model để gán nhãn lại hoặc đánh dấu nền âm tính trước khi huấn luyện.</p>
+        <div className="modal-actions-bar">
+          <button type="submit" className="button primary" disabled={submitting || !selectedEvent.evidence_url}>
+            {submitting ? "Đang gửi..." : "Gửi báo cáo sai"}
+          </button>
+          <button type="button" className="button" onClick={() => setSelectedEvent(null)}>Đóng</button>
+        </div>
+      </form>
+    </section></div>}
     {selectedJobId && <div className="modal-backdrop" onClick={() => setSelectedJobId(null)}><section className="modal admin-video-modal" onClick={(event) => event.stopPropagation()}>
       <div className="modal-head"><div><p className="eyebrow">Video tải lên</p><h2>{selectedJob?.original_name || "Đang tải..."}</h2></div><button className="text-button" onClick={() => setSelectedJobId(null)}>Đóng</button></div>
       {selectedJob && <><p>{selectedJob.contact.full_name || selectedJob.username} · {formatDate(selectedJob.created_at)} · {jobLabels[selectedJob.status]}</p>
@@ -3447,7 +3690,7 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
       {tab === "retrain" && (
         <div className="retrain-panel">
           {/* 1. Trạng thái kết nối Kaggle & Dữ liệu Baseline */}
-          <div className="retrain-header-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem", marginBottom: "1.2rem" }}>
+          <div className="retrain-header-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "1rem", marginBottom: "1.2rem" }}>
             <div className="benchmark-card" style={{ margin: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "0.5rem" }}>
                 <span
@@ -3485,7 +3728,7 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
 
           {/* 2. Thống kê kho dữ liệu phản hồi */}
           <div className="benchmark-card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
               <div>
                 <h3 style={{ margin: "0 0 0.3rem 0" }}>Kho dữ liệu phản hồi đã kiểm duyệt</h3>
                 <p className="small muted" style={{ margin: 0 }}>
@@ -3554,6 +3797,12 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
                 </span>
               )}
             </div>
+
+            {(notice.message || notice.error) && (
+              <div style={{ marginTop: "0.9rem" }}>
+                <Notice message={notice.message} error={notice.error} />
+              </div>
+            )}
           </div>
 
           {/* 4. Tiến trình & Lịch sử các lần Retrain */}
@@ -3810,7 +4059,7 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
           {/* 3. Bảng so sánh Đối sánh Side-by-Side (nếu có kết quả so sánh) */}
           {comparison && (
             <div className="comparison-box">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
                 <div>
                   <span className="eyebrow" style={{ color: "var(--color-fire)", fontWeight: 700 }}>
                     KẾT QUẢ ĐỐI SÁNH TRỰC DIỆN
@@ -3914,7 +4163,7 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
               </div>
 
               {/* Bảng so sánh từng lớp Khói & Lửa */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: "1rem" }}>
                 <div style={{ background: "var(--bg-surface-subtle)", padding: "1rem", borderRadius: "var(--radius-md)", border: "1px solid rgba(56, 189, 248, 0.3)" }}>
                   <h4 style={{ margin: "0 0 0.5rem 0", color: "var(--color-smoke)" }}>LỚP KHÓI (Smoke)</h4>
                   <div style={{ fontSize: "0.88rem", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
@@ -3938,7 +4187,7 @@ with mlflow.start_run(run_name="yolo11n-kaggle-run-1"):
 
           {/* 4. Lịch sử các lần Benchmark */}
           <div className="benchmark-card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
               <div>
                 <h3 style={{ margin: 0 }}>Lịch sử các đợt kiểm định</h3>
                 <p className="muted small" style={{ margin: 0 }}>Danh sách các lần chạy benchmark trên tập dữ liệu kiểm thử.</p>

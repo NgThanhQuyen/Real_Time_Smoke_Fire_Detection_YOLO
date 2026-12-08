@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import pickletools
+import shutil
 import zipfile
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -56,9 +57,11 @@ from .schemas import (
     FeedbackReviewInput,
     MlflowImportInput,
     ModelActivateInput,
+    RealtimeEventFeedbackInput,
     RetrainTriggerInput,
     UserUpdateInput,
 )
+from .user import extract_frame
 
 
 
@@ -115,6 +118,12 @@ def list_events(
                 NotificationLog.channel == "zalo",
             ).limit(1)
         )
+        fb_query = select(Feedback).where(Feedback.job_id == job.id)
+        if evidence and evidence.detection_id:
+            fb_query = fb_query.where(Feedback.detection_id == evidence.detection_id)
+        else:
+            fb_query = fb_query.where(Feedback.video_time_ms == (evidence.video_time_ms if evidence else event.start_ms))
+        latest_fb = db.scalar(fb_query.order_by(Feedback.created_at.desc()).limit(1))
         items.append(
             {
                 **event_data(event, evidence),
@@ -126,6 +135,7 @@ def list_events(
                 "contact": event.contact_snapshot,
                 "notification_status": notification.status if notification else "not_configured",
                 "evidence_url": f"/api/admin/events/{event.id}/evidence" if evidence else None,
+                "reported_feedback_status": latest_fb.status if latest_fb else None,
             }
         )
     realtime_query = (
@@ -155,6 +165,12 @@ def list_events(
         else:
             source_type = "webcam"
             video_name = f"Webcam · phiên {session.id[:8]}"
+        latest_fb = db.scalar(
+            select(Feedback)
+            .where(Feedback.realtime_event_id == event.id)
+            .order_by(Feedback.created_at.desc())
+            .limit(1)
+        )
         items.append({
             **realtime_event_data(event, evidence),
             "source_type": source_type,
@@ -171,6 +187,7 @@ def list_events(
             },
             "notification_status": notification.status if notification else "not_configured",
             "evidence_url": f"/api/admin/realtime-events/{event.id}/evidence" if evidence else None,
+            "reported_feedback_status": latest_fb.status if latest_fb else None,
         })
     items.sort(key=lambda item: item["created_at"] or "", reverse=True)
     return items[offset:offset + limit]
@@ -268,6 +285,121 @@ def admin_realtime_evidence(
     if not item:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy ảnh minh chứng")
     return FileResponse(runtime_file(item.image_path), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@ops.post("/realtime-events/{event_id}/feedback", status_code=201)
+def admin_report_realtime_event(
+    event_id: str,
+    payload: RealtimeEventFeedbackInput,
+    actor: User = Depends(require_role("admin_ops")),
+    db: Session = Depends(get_db),
+):
+    event = db.get(RealtimeEvent, event_id)
+    session = db.get(RealtimeSession, event.session_id) if event else None
+    if not event or not session:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy sự kiện cảnh báo")
+    if payload.type in {"false_negative", "wrong_class"} and payload.expected_class is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cần chọn lớp đúng cho phản hồi này")
+    duplicate = db.scalar(
+        select(Feedback.id).where(
+            Feedback.realtime_event_id == event.id,
+            Feedback.type == payload.type,
+            Feedback.status == "pending",
+        ).limit(1)
+    )
+    if duplicate:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Sự kiện này đã có phản hồi cùng loại đang chờ duyệt")
+    from .realtime import resolve_realtime_feedback_source
+
+    evidence = db.scalar(select(RealtimeEvidence).where(RealtimeEvidence.event_id == event.id).limit(1))
+    source_image = resolve_realtime_feedback_source(evidence.image_path, path_resolver=runtime_file) if evidence else None
+    if source_image is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Sự kiện chưa có ảnh minh chứng để báo cáo")
+    feedback_id = new_id()
+    relative = f"feedback/{feedback_id}.jpg"
+    target = runtime_file(relative)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source_image, target)
+    item = Feedback(
+        id=feedback_id,
+        job_id=None,
+        realtime_session_id=session.id,
+        realtime_event_id=event.id,
+        user_id=actor.id,
+        detection_id=None,
+        video_time_ms=event.start_ms,
+        image_path=relative,
+        type=payload.type,
+        expected_class=payload.expected_class,
+        proposed_box=None,
+        comment=payload.comment,
+    )
+    db.add(item)
+    audit(db, actor.id, "realtime_event_feedback_reported", "realtime_event", event.id, {"feedback_id": feedback_id, "type": payload.type})
+    db.commit()
+    return feedback_data(item)
+
+
+@ops.post("/events/{event_id}/feedback", status_code=201)
+def admin_report_video_event(
+    event_id: str,
+    payload: RealtimeEventFeedbackInput,
+    actor: User = Depends(require_role("admin_ops")),
+    db: Session = Depends(get_db),
+):
+    event = db.get(AlertEvent, event_id)
+    job = db.get(VideoJob, event.job_id) if event else None
+    if not event or not job:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy sự kiện video")
+    if payload.type in {"false_negative", "wrong_class"} and payload.expected_class is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cần chọn lớp đúng cho phản hồi này")
+    evidence = db.scalar(select(EventEvidence).where(EventEvidence.event_id == event.id).limit(1))
+    frame_ms = evidence.video_time_ms if evidence else event.start_ms
+    detection_id = evidence.detection_id if evidence else None
+    dup_query = select(Feedback.id).where(
+        Feedback.job_id == job.id,
+        Feedback.type == payload.type,
+        Feedback.status == "pending",
+    )
+    if detection_id:
+        dup_query = dup_query.where(Feedback.detection_id == detection_id)
+    else:
+        dup_query = dup_query.where(Feedback.video_time_ms == frame_ms)
+    if db.scalar(dup_query.limit(1)):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Sự kiện này đã có phản hồi cùng loại đang chờ duyệt")
+    feedback_id = new_id()
+    relative = f"feedback/{feedback_id}.jpg"
+    target = runtime_file(relative)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    extracted = False
+    if job.source_path and job.output_path and runtime_file(job.source_path).is_file():
+        try:
+            extract_frame(job, frame_ms, target)
+            extracted = True
+        except HTTPException:
+            extracted = False
+    if not extracted:
+        if not evidence or not runtime_file(evidence.image_path).is_file():
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Sự kiện chưa có ảnh minh chứng để báo cáo")
+        shutil.copyfile(runtime_file(evidence.image_path), target)
+    item = Feedback(
+        id=feedback_id,
+        job_id=job.id,
+        realtime_session_id=None,
+        realtime_event_id=None,
+        user_id=actor.id,
+        detection_id=detection_id,
+        video_time_ms=frame_ms,
+        image_path=relative,
+        type=payload.type,
+        expected_class=payload.expected_class,
+        proposed_box=None,
+        comment=payload.comment,
+    )
+    db.add(item)
+    audit(db, actor.id, "video_event_feedback_reported", "alert_event", event.id, {"feedback_id": feedback_id, "type": payload.type})
+    db.commit()
+    return feedback_data(item)
 
 
 @ops.get("/users")
@@ -436,17 +568,28 @@ def list_feedback(
     items = db.scalars(query).all()
     result = []
     for item in items:
-        job = db.get(VideoJob, item.job_id)
+        job = db.get(VideoJob, item.job_id) if item.job_id else None
         realtime_session = db.get(RealtimeSession, item.realtime_session_id) if item.realtime_session_id else None
+        camera = db.get(Camera, item.realtime_session_id) if item.realtime_session_id else None
         user = db.get(User, item.user_id)
         review = db.get(FeedbackReview, item.id)
+        if job:
+            source_label = job.original_name
+            source_kind = "video"
+        elif camera:
+            source_label = f"Camera · {camera.name}"
+            source_kind = "camera"
+        elif realtime_session:
+            source_label = f"Webcam · phiên {realtime_session.id[:8]}"
+            source_kind = "webcam"
+        else:
+            source_label = "Nguồn không xác định"
+            source_kind = "video"
         result.append(
             {
                 **feedback_data(item),
-                "video_name": job.original_name if job else (
-                    f"Webcam · phiên {realtime_session.id[:8]}" if realtime_session else "Nguồn không xác định"
-                ),
-                "source_type": "webcam" if realtime_session else "video",
+                "video_name": source_label,
+                "source_type": source_kind,
                 "realtime_session_id": item.realtime_session_id,
                 "realtime_event_id": item.realtime_event_id,
                 "username": user.username if user else None,
@@ -612,13 +755,14 @@ def export_feedback(
                     cy = box["y1"] + height / 2
                     lines.append(f"{box['class_id']} {cx:.6f} {cy:.6f} {width:.6f} {height:.6f}")
                 archive.writestr(label_name, "\n".join(lines) + ("\n" if lines else ""))
+                camera = db.get(Camera, item.realtime_session_id) if item.realtime_session_id else None
                 manifest.append(
                     {
                         "feedback_id": item.id,
                         "job_id": item.job_id,
                         "realtime_session_id": item.realtime_session_id,
                         "realtime_event_id": item.realtime_event_id,
-                        "source_type": "webcam" if item.realtime_session_id else "video",
+                        "source_type": "camera" if camera else ("webcam" if item.realtime_session_id else "video"),
                         "video_time_ms": item.video_time_ms,
                         "type": item.type,
                         "reviewed_at": iso(review.reviewed_at),

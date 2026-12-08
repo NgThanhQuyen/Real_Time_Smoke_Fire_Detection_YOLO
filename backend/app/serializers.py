@@ -173,6 +173,7 @@ def camera_data(item: Camera) -> dict:
         "stream_url": item.stream_url,
         "snapshot_url": item.snapshot_url,
         "enabled": item.enabled,
+        "rotation": int(getattr(item, "rotation", 0) or 0),
         "created_at": iso(item.created_at),
         "updated_at": iso(item.updated_at),
     }

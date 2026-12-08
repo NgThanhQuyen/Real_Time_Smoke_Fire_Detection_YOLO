@@ -2,7 +2,7 @@
 <html lang="vi">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0f17" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,9 +15,9 @@
     <!-- Trợ lý ảo RAG Flare Chat Widget -->
     <script>
       window.FlareChatWidgetConfig = {
-        apiUrl: "http://localhost:8001/api",
+        apiUrl: window.location.origin + "/chatbot-api",
       };
     </script>
-    <script src="/widget.js?v=6" defer></script>
+    <script src="/widget.js?v=7" defer></script>
   </body>
 </html>

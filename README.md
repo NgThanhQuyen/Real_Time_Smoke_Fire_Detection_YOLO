@@ -10,15 +10,31 @@
 [![Ultralytics YOLO11](https://img.shields.io/badge/AI%20Model-YOLO11n-00599C.svg?logo=ultralytics&logoColor=white)](https://docs.ultralytics.com/)
 [![MLflow](https://img.shields.io/badge/MLOps-DagsHub%20MLflow-0194E2.svg?logo=mlflow&logoColor=white)](https://dagshub.com/)
 [![Kaggle](https://img.shields.io/badge/Compute-Kaggle%20GPU%20API-20BEFF.svg?logo=kaggle&logoColor=white)](https://www.kaggle.com/)
-[![Local RAG](https://img.shields.io/badge/AI%20Assistant-Local%20RAG-FF6F00.svg?logo=huggingface&logoColor=white)](#-9-trợ-lý-thông-minh-flare-ai-local-rag-assistant)
+[![Local RAG](https://img.shields.io/badge/AI%20Assistant-Local%20RAG-FF6F00.svg?logo=huggingface&logoColor=white)](#-14-trợ-lý-thông-minh-flare-ai-actionable-local-rag-co-pilot)
 [![Security](https://img.shields.io/badge/Security-Argon2id%20%7C%20Fernet%20%7C%20RBAC-red.svg)](https://cryptography.io/)
 [![Status](https://img.shields.io/badge/Status-Production%20Ready-success.svg)](#)
 
 <br/><br/>
 
-<img src="reports/homepage.png" alt="FLARE System Homepage" width="100%" />
+<img src="assets/demo/homepage.png" alt="FLARE System Homepage" width="100%" />
 
 </div>
+
+---
+
+## 🎬 Demo Dự Đoán & Vận Hành Thực Tế
+
+### Video mô hình YOLO11n dự đoán thực tế
+<div align="center">
+  <video src="assets/demo/video_du_doan.mp4" controls muted playsinline width="100%"></video>
+  <p><em>Nếu trình duyệt hoặc GitHub preview không tự phát video, nhấn trực tiếp vào liên kết: <a href="assets/demo/video_du_doan.mp4">▶️ Xem / Tải Video Demo Mô Hình Dự Đoán (MP4 · 3.9 MB)</a></em></p>
+</div>
+
+### Ảnh chụp triển khai thực tế (`https://flareai.live`)
+| Giám sát IP Camera & Trợ lý Flare AI | Giao diện Di động Thời gian thực | Cảnh báo tức thời qua Zalo Bot |
+|:---:|:---:|:---:|
+| <img src="assets/demo/demo_camera_chatbot.jpg" alt="IP Camera và Flare AI Chatbot" width="320" /> | <img src="assets/demo/demo_mobile_realtime.jpg" alt="Giám sát di động qua flareai.live" width="210" /> | <img src="assets/demo/demo_zalo_alert.jpg" alt="Cảnh báo Zalo Bot LỬA và KHÓI" width="210" /> |
+| *Camera phòng bếp phát hiện `Lửa 48%` kết hợp Chatbot hướng dẫn cấu hình* | *Chạy live tại `flareai.live` trên điện thoại (`136 ms`, `2.0 FPS`, `Lửa 70%`)* | *Thông báo Zalo Bot kèm ảnh minh chứng (`LỬA 68%`, `KHÓI 77%`, nhắc lại `10s`)* |
 
 ---
 
@@ -29,7 +45,7 @@
 Hệ thống kết hợp mạng nơ-ron tích chập phát hiện vật thể tiên tiến **YOLO11** (Ultralytics) cùng kiến trúc fullstack hiện đại **FastAPI + React 19 + TypeScript**, mang lại giải pháp cảnh báo cháy nổ tự động với độ trễ cực thấp, khả năng tự học cải thiện liên tục (Continual Learning) và trợ lý ảo hỏi đáp PCCC tích hợp.
 
 ### Điểm nổi bật của hệ thống:
-- ⚡ **Webcam Trực tiếp (Realtime Stream):** Truyền và suy luận luồng webcam laptop trực tiếp qua giao thức WebSocket hai chiều, hiển thị song song camera gốc và luồng có bounding box với độ trễ dưới 50ms.
+- ⚡ **Webcam Trực tiếp (Realtime Stream):** Truyền và suy luận luồng webcam laptop trực tiếp qua giao thức WebSocket hai chiều, hiển thị song song camera gốc (43–58 FPS) và luồng có bounding box với độ trễ đầu-cuối trên CPU khoảng `136–218 ms`.
 - 📹 **Camera Giám sát IP & Biến Điện thoại thành Camera (CCTV & Phone-as-Camera):** Hỗ trợ kết nối không giới hạn các Camera IP/CCTV chuyên dụng (Ezviz, Imou, Hikvision, Dahua...) và biến smartphone Android/iOS thành camera an ninh AI qua mạng Wi-Fi nội bộ. Hệ thống quét song song, cảnh báo đích danh từng khu vực (Phòng khách, Hầm giữ xe...), bảng thông số OSD Telemetry HUD, chế độ Toàn màn hình và ẩn IP bảo mật (👁️).
 - 🎞️ **Phân tích Video Tải lên (Async Video Processing):** Cho phép tải lên video MP4 (tối đa 4K 60FPS) để xử lý ngầm, trích xuất khung hình có box, phân đoạn sự kiện và tua video thông minh.
 - 📲 **Cảnh báo tức thời qua Zalo Bot:** Tự động gửi thông báo kèm ảnh minh chứng và vị trí hỏa hoạn tới Zalo của người dùng khi sự kiện cháy/khói được xác nhận bởi thuật toán theo dõi đa khung (`RealtimeEventTracker`).
@@ -43,6 +59,11 @@ Hệ thống kết hợp mạng nơ-ron tích chập phát hiện vật thể ti
 
 ```mermaid
 flowchart TD
+    subgraph Edge["🌐 Cloudflare & Reverse Proxy (https://flareai.live)"]
+        CF["Cloudflare Named Tunnel (cloudflared)"]
+        Nginx["Nginx Reverse Proxy (:80)"]
+    end
+
     subgraph Client["🖥️ Frontend (React 19 + TypeScript + Vite)"]
         UI_User["Giao diện Người dùng (Webcam / Upload Video)"]
         UI_Camera["Quản lý Camera IP đa khu vực (CCTV & Phone-as-Camera)"]
@@ -67,8 +88,8 @@ flowchart TD
         MLflow["DagsHub MLflow (Model & Metrics Registry)"]
     end
 
-    subgraph RAG_Service["🤖 RAG Backend Engine (Port 8001)"]
-        RAG_API["FastAPI Semantic Search"]
+    subgraph RAG_Service["🤖 RAG Backend Engine (Container chatbot :8001)"]
+        RAG_API["FastAPI Semantic Search (/api/chat)"]
         VectorDB["NumPy Cosine Similarity (Multilingual E5)"]
         Gemini["Google Gemini LLM"]
     end
@@ -79,11 +100,15 @@ flowchart TD
         ModelRepo[("Kho mô hình (models/ & runtime/models/)")]
     end
 
+    CF -->|HTTP :80| Nginx
+    Nginx -->|/api/* & /api/realtime| Router
+    Nginx -->|/chatbot-api/*| RAG_API
+
     UI_User <-->|WebSocket Stream / REST| Router
     UI_Camera <-->|REST API & SSE / Image Polling| Router
     UI_Ops <-->|REST API| Router
     UI_Model <-->|REST API| Router
-    Widget <-->|REST /chat| RAG_API
+    Widget <-->|HTTPS /chatbot-api/chat| Nginx
 
     Router --> Coord --> YOLO
     Router --> CamScanner --> YOLO
@@ -139,10 +164,10 @@ Mô hình suy luận chính thức được đóng gói sẵn trong hệ thống
 - **Kích thước file trọng số:** `5.5 MB` (`best.pt`) — Tích hợp sẵn trong repository
 - **Số lượng tham số (Parameters):** `2.59 triệu`
 - **Khối lượng tính toán (FLOPs):** `6.5 GFLOPs` (tại `imgsz=640`)
-- **Tốc độ suy luận (Inference Latency):** 
-  - GPU NVIDIA CUDA (RTX / T4): **~12 - 15 ms/frame** (~65 - 80 FPS)
-  - CPU thông thường (Intel Core i5 / AMD Ryzen 5): **~40 - 55 ms/frame** (~20 - 25 FPS)
-- **Độ trễ truyền nhận toàn trình (End-to-End Latency qua WebSocket):** **< 50 ms**
+- **Tốc độ suy luận (Inference Latency, `batch=1`, `imgsz=640`):** 
+  - GPU NVIDIA Tesla T4 (Kaggle): **~14.76 ms/ảnh** (~67.75 FPS)
+  - CPU x86_64 / Intel Core i5-11300H (local): **~57.84–79.58 ms/ảnh** (~12.6–17.3 FPS)
+- **Độ trễ đầu-cuối qua WebSocket trên CPU (`2.0 FPS`):** **~136–218 ms** (giữ khung hình hiển thị 43–58 FPS)
 
 ---
 
@@ -174,6 +199,7 @@ Hệ thống thiết lập cơ chế điều tiết khung hình chuyên biệt c
 | **Frontend SPA** | `React 19`, `TypeScript`, `Vite 6` | Giao diện Single Page Application hiện đại, tối ưu hóa render ở tần số khung hình cao |
 | **Thiết kế & Giao diện** | `Fira Sans` + `Fira Code`, Dark Slate SOC | Bảng điều khiển giám sát an toàn với độ tương phản cao, tuân thủ Impeccable Craft Floor |
 | **Đa phương tiện** | `FFmpeg`, `imageio-ffmpeg` | Đọc, giải mã video MP4 đa luồng và xuất video kết quả chuẩn codec H.264/AAC |
+| **Triển khai & Tunnel** | `Docker Compose`, `Nginx 1.27 Alpine`, `Cloudflare Tunnel` | Đóng gói 5 container (`frontend`, `backend`, `worker`, `chatbot`, `cloudflared`), reverse proxy & HTTPS công khai tại `flareai.live` |
 
 ---
 
@@ -189,7 +215,7 @@ Hệ thống thiết lập cơ chế điều tiết khung hình chuyên biệt c
 
 #### Bước 1: Clone mã nguồn
 ```powershell
-git clone https://github.com/<your-username>/Real_Time_Smoke_Fire_Detection_YOLO.git
+git clone https://github.com/NgThanhQuyen/Real_Time_Smoke_Fire_Detection_YOLO.git
 cd Real_Time_Smoke_Fire_Detection_YOLO
 ```
 
@@ -217,9 +243,14 @@ Copy-Item .env.example .env
 ```
 Mở file `.env` và điền các thông tin:
 ```ini
-APP_ORIGIN=http://localhost:5173
+APP_ORIGIN=http://localhost:5173,https://flareai.live
 API_ORIGIN=http://localhost:8000
-PUBLIC_API_ORIGIN=
+PUBLIC_API_ORIGIN=https://flareai.live
+
+# Kết nối Project Chatbot RAG riêng (LOCAL-RAG) khi chạy Docker Compose
+CHATBOT_DIR=../../Project/LOCAL-RAG
+CHATBOT_ENV_FILE=../../Project/LOCAL-RAG/.env
+CLOUDFLARE_HOSTNAME=flareai.live
 
 # Cấu hình DagsHub MLflow (Dành cho Admin Model)
 MLFLOW_TRACKING_URI=https://dagshub.com/<username>/<repo>.mlflow
@@ -232,68 +263,94 @@ KAGGLE_API_TOKEN=<your_kaggle_key>
 ```
 
 #### Bước 5: Kiểm tra Checkpoint mô hình Baseline
-Hệ thống đã chuẩn hóa mô hình gốc ban đầu tại:
+Hệ thống nạp trực tiếp trọng số baseline chuẩn tại:
 ```text
 models/final_sfd_yolo11n/
-├── best.pt               # Trọng số YOLO11n đã huấn luyện
-├── labelmap.json         # Danh mục nhãn (0: khoi, 1: lua)
-└── run_summary.json      # Báo cáo tham số và metrics gốc
+├── best.pt                 # Trọng số YOLO11n đã huấn luyện (5.25 MiB)
+└── data.yaml               # Cấu hình 2 lớp chuẩn (0: smoke, 1: fire)
 ```
+*(Backend `bootstrap.py` tự động đọc `data.yaml` nếu không có `labelmap.json`/`run_summary.json`, đảm bảo clone về là chạy ngay).*
 
 ---
 
-## 🐳 6. Đóng gói & Triển khai bằng Docker (Production Deployment)
+## 🐳 6. Đóng gói & Triển khai bằng Docker + Cloudflare Named Tunnel
 
-Hệ thống được đóng gói hoàn chỉnh thành mô hình Docker Multi-Container chuẩn công nghiệp, sẵn sàng triển khai trên máy chủ cục bộ hoặc Cloud VPS (Ubuntu, Debian, Windows Server):
+Hệ thống được đóng gói hoàn chỉnh thành cụm **5 container Docker** chạy đồng bộ trên mạng nội bộ `flare-network`, hợp nhất cả **FLARE Web/AI**, **Chatbot RAG (`LOCAL-RAG`)** và **Cloudflare Named Tunnel** (`https://flareai.live`) mà không cần mở nhiều terminal riêng lẻ:
 
 ```mermaid
 flowchart LR
-    Browser["Client Browser (Port 80)"] -->|HTTP / WebSocket| Nginx["flare-frontend (Nginx Alpine)"]
-    Nginx -->|/ (Static Assets)| SPA["React 19 SPA Build"]
+    Internet["Client Browser / Zalo"] -->|HTTPS| Tunnel["flare-cloudflared (Named Tunnel)"]
+    Tunnel -->|HTTP :80| Nginx["flare-frontend (Nginx Alpine)"]
+    Nginx -->|/ (Static Assets + widget.js)| SPA["React 19 SPA Build"]
     Nginx -->|/api/* & /api/realtime| Backend["flare-backend (FastAPI + YOLO11n)"]
+    Nginx -->|/chatbot-api/*| Chatbot["flare-chatbot (LOCAL-RAG :8001)"]
     Worker["flare-worker (Video Queue Engine)"] -->|Shared Storage| Volume[("flare-runtime-data Volume")]
     Backend -->|Shared Storage| Volume
 ```
 
-### 5.1. Khởi chạy 1 lệnh duy nhất với Docker Compose
-```bash
-# 1. Tạo file cấu hình từ file mẫu
-cp .env.example .env
+### 6.1. Thiết lập Cloudflare Named Tunnel (chỉ làm 1 lần duy nhất)
+Sau khi tên miền (ví dụ `flareai.live`) đã ở trạng thái **Active** trên Cloudflare DNS và project chatbot `LOCAL-RAG` đã có sẵn `GEMINI_API_KEY` trong `.env`, bật **Docker Desktop** và chạy:
 
-# 2. Build image và khởi chạy toàn bộ dịch vụ ngầm
-docker compose up -d --build
+```powershell
+.\scripts\setup-cloudflare-tunnel.ps1 -Hostname flareai.live
 ```
-*(Nếu sử dụng phiên bản Docker cũ, sử dụng lệnh `docker-compose up -d --build`)*
+
+Script tự động thực hiện trọn gói:
+- Mở link xác thực trình duyệt (`tunnel login`) để bạn bấm **Authorize** cho tên miền `flareai.live` (không cần nhập thẻ Zero Trust).
+- Tạo Tunnel + gắn bản ghi DNS `flareai.live` và sinh chứng chỉ, file `config.yml` vào `runtime/cloudflared/` (đã nằm trong `.gitignore`).
+- Cập nhật `APP_ORIGIN` và `PUBLIC_API_ORIGIN=https://flareai.live` trong `.env` (giúp cookie `Secure`, WebSocket và ảnh minh chứng Zalo `sendPhoto` hoạt động qua HTTPS).
+- Tự build và khởi chạy đồng thời cả 5 container (`flare-backend`, `flare-worker`, `flare-chatbot`, `flare-frontend`, `flare-cloudflared`).
+
+### 6.2. Khởi chạy, cập nhật & dừng hệ thống bằng 1 lệnh
+Từ các lần sử dụng sau (kể cả sau khi chỉnh sửa code ở FLARE hoặc `LOCAL-RAG`):
+
+```powershell
+# Khởi chạy lại toàn bộ 5 container (nhanh, dùng lại image đã build)
+docker compose up -d
+
+# Build lại và khởi chạy khi vừa chỉnh sửa code (FLARE hoặc LOCAL-RAG)
+docker compose up -d --build
+
+# Tạm dừng toàn bộ dịch vụ (giữ nguyên container để bật lại nhanh)
+docker compose stop
+
+# Bật lại các container đang dừng
+docker compose start
+
+# Tắt và gỡ cụm container (GIỮ NGUYÊN dữ liệu volume flare-runtime-data & runtime/cloudflared)
+docker compose down
+```
+
+> **Lưu ý an toàn dữ liệu:** Tuyệt đối **không** thêm cờ `-v` vào lệnh `docker compose down`, vì `-v` sẽ xóa Docker Volume `flare-runtime-data` (nơi chứa SQLite, ảnh evidence và khóa Zalo trong môi trường Docker). Bạn cũng có thể bấm nút **Stop / Start** trực tiếp trên nhóm `real_time_smoke_fire_detection_yolo` trong **Docker Desktop -> Containers**.
 
 Sau khi khởi chạy thành công:
-- **Giao diện Web:** **`http://localhost`** (Cổng 80)
+- **Giao diện Web & Chatbot công khai (HTTPS):** **`https://flareai.live`**
+- **Giao diện Web & Chatbot cục bộ:** **`http://localhost`** (Cổng 80)
 - **API Health Check:** **`http://localhost:8000/api/health`**
-- **Dữ liệu được bảo toàn:** Cơ sở dữ liệu SQLite, video đã upload, ảnh bằng chứng và khóa mã hóa Bot Zalo được lưu trữ độc lập trong Docker Volume `flare-runtime-data`.
 
-### 5.2. Quản lý và theo dõi nhật ký Container
-```bash
+### 6.3. Theo dõi trạng thái & nhật ký Container
+```powershell
+# Kiểm tra trạng thái cả 5 container
+docker compose ps
+
 # Theo dõi log thời gian thực của toàn bộ hệ thống
 docker compose logs -f
 
-# Xem log riêng của tiến trình backend hoặc video worker
+# Xem log riêng từng thành phần
 docker compose logs -f backend
 docker compose logs -f worker
-
-# Dừng toàn bộ các dịch vụ
-docker compose down
-
-# Khởi động lại hệ thống
-docker compose restart
+docker compose logs -f chatbot
+docker compose logs -f cloudflared
 ```
 
-### 5.3. Tạo tài khoản Quản trị viên trong môi trường Docker
-Do tài khoản Admin được bảo vệ và chỉ tạo qua giao diện dòng lệnh, bạn thực thi lệnh sau trực tiếp vào container backend:
-```bash
+### 6.4. Tạo tài khoản Quản trị viên trong môi trường Docker
+Môi trường Docker dùng CSDL riêng nằm trong volume `flare-runtime-data` (tách biệt với `runtime/db/app.sqlite3` khi chạy local dev `.venv`). Để tạo tài khoản quản trị cho web đang chạy qua Docker (`https://flareai.live`), thực thi trực tiếp vào container `flare-backend` *(mật khẩu tối thiểu 10 ký tự)*:
+```powershell
 # Tạo tài khoản Quản trị Vận hành (admin_ops)
-docker exec -it flare-backend python -m backend.app.cli create-admin-ops --username admin_ops --password "YourPassword123"
+docker exec -it flare-backend python -m backend.app.cli create-admin-ops --username admin_ops --password "<MatKhauTu10KyTu>"
 
 # Tạo tài khoản Quản trị Mô hình (admin_model)
-docker exec -it flare-backend python -m backend.app.cli create-admin-model --username admin_model --password "YourPassword123"
+docker exec -it flare-backend python -m backend.app.cli create-admin-model --username admin_model --password "<MatKhauTu10KyTu>"
 ```
 *(Bạn cũng có thể bỏ cờ `--password` để nhập mật khẩu tương tác có ẩn ký tự trên terminal).*
 
@@ -303,7 +360,7 @@ docker exec -it flare-backend python -m backend.app.cli create-admin-model --use
 
 Cơ sở dữ liệu của hệ thống được thiết kế theo chuẩn quan hệ chặt chẽ (Relational Schema) gồm **21 bảng** được liên kết bằng khóa ngoại (Foreign Keys), ràng buộc toàn vẹn dữ liệu (Constraints) và chỉ mục hiệu năng (Indexes). Hệ thống đã loại bỏ hoàn toàn các bảng cũ (như `telegram_credentials`), chuyển đổi 100% sang nền tảng **Zalo Bot**.
 
-### 6.1. Hướng dẫn mở và xem Sơ đồ ERD trong DBeaver:
+### 7.1. Hướng dẫn mở và xem Sơ đồ ERD trong DBeaver:
 1. Tải và cài đặt phần mềm mã nguồn mở **[DBeaver Community](https://dbeaver.io/download/)**.
 2. Mở DBeaver -> Menu **Database** -> **New Database Connection** -> Chọn **SQLite**.
 3. Tại ô **Path**, bấm **Browse** và chọn file:
@@ -314,7 +371,7 @@ Cơ sở dữ liệu của hệ thống được thiết kế theo chuẩn quan 
    - Mở rộng kết nối `SQLite@app.sqlite3` -> Nhấp đúp vào thư mục **Tables**.
    - Chuyển sang tab **Diagram** ở thanh công cụ chính để xem toàn cảnh **Sơ đồ Thực thể Liên kết (ERD)** trực quan với đầy đủ các đường liên kết giữa các bảng.
 
-### 6.2. Phân nhóm các bảng trong hệ thống:
+### 7.2. Phân nhóm các bảng trong hệ thống:
 - **Người dùng & Phân quyền (RBAC):** `users`, `user_roles`, `user_profiles`, `auth_sessions`.
 - **Giám sát Camera IP & Thông báo:** `cameras`, `zalo_credentials`, `alert_events`, `notification_logs`.
 - **Phân tích Video Tải lên:** `video_jobs`, `detections`, `bounding_boxes`, `evidence_snapshots`.
@@ -347,9 +404,9 @@ npm run dev
 
 Truy cập hệ thống tại: **`http://localhost:5173`**
 
-*(Tùy chọn) Nếu sử dụng Trợ lý Flare AI Chatbot, khởi chạy thêm backend RAG tại cổng 8001:*
+*(Tùy chọn) Khi chạy ở chế độ Dev cục bộ (`npm run dev`), Vite đã cấu hình proxy `/chatbot-api` sang `http://127.0.0.1:8001/api`. Nếu muốn thử Trợ lý Flare AI Chatbot mà không dùng `docker compose` ở repo này, chỉ cần khởi chạy thêm `LOCAL-RAG` tại cổng `8001`:*
 ```powershell
-# Chạy trong thư mục dự án LOCAL-RAG
+# Chạy trong thư mục dự án LOCAL-RAG (ví dụ F:\6\Project\LOCAL-RAG)
 docker compose up -d
 ```
 
@@ -416,18 +473,18 @@ Hệ thống hỗ trợ gửi cảnh báo tức thì kèm ảnh minh chứng qua
 
 Hệ thống cho phép kết nối song song nhiều Camera IP hoặc biến smartphone Android/iOS thành camera phát hiện cháy nổ từ xa:
 
-### 8.1. Biến điện thoại Android thành Camera IP
+### 12.1. Biến điện thoại Android thành Camera IP
 1. Cài đặt ứng dụng miễn phí **`IP Webcam`** (tác giả *Pavel Khlebovich*) từ CH Play.
 2. Mở app, cuộn xuống dưới cùng và chọn **`Start server`**.
 3. Lấy địa chỉ IPv4 hiển thị trên màn hình (dạng `http://192.168.1.x:8080`).
 4. Trên web FLARE, vào tab **"Camera giám sát"** -> Bấm **`+ Thêm camera mới`** -> Điền Tên khu vực (ví dụ: *Phòng khách, Hầm xe...*) và dán địa chỉ IP vào để kết nối. *(Lưu ý: Điện thoại và máy tính chạy FLARE phải kết nối chung một mạng Wi-Fi LAN).*
 
-### 8.2. Biến iPhone / iPad (iOS) thành Camera IP
+### 12.2. Biến iPhone / iPad (iOS) thành Camera IP
 1. Cài app **`IP Camera Lite`** (ShenZhen Fuvision Electronics) từ App Store.
 2. Mở app, cấp quyền truy cập Camera & Mạng cục bộ (*Local Network*), bật phát Wi-Fi streaming.
 3. Lấy đường dẫn URL hiển thị trên iPhone và dán vào hộp thoại Thêm camera của FLARE.
 
-### 8.3. Kết nối Camera IP / CCTV chuyên dụng (Ezviz, Imou, Hikvision, Dahua...)
+### 12.3. Kết nối Camera IP / CCTV chuyên dụng (Ezviz, Imou, Hikvision, Dahua...)
 - **Tìm địa chỉ IP của camera:** Tra cứu trong phần *Cài đặt mạng/Thiết bị* của app quản lý camera, hoặc đăng nhập modem Wi-Fi (`192.168.1.1` - mục DHCP Client List), hoặc dùng tool dò IP chính hãng (**SADP Tool** cho Hikvision, **Config Tool** cho Dahua, hoặc app **Fing**).
 - **Định dạng kết nối:** Hỗ trợ HTTP MJPEG (`http://IP:PORT/mjpeg`), HTTP có tài khoản (`http://admin:pass@IP:8080`) hoặc chuẩn RTSP (`rtsp://admin:pass@IP:554/...`).
 - **Bảo mật quyền riêng tư:** Quản trị viên (`admin_ops`) **tuyệt đối không xem được live stream** từ camera riêng tư của người dùng, chỉ nhận ảnh bằng chứng đóng băng khi có phát hiện hỏa hoạn.
@@ -471,29 +528,29 @@ sequenceDiagram
 
 Hệ thống tích hợp trợ lý ảo thông minh hoạt động độc lập qua Chat Widget đóng gói chuẩn Shadow DOM, mang lại trải nghiệm hỗ trợ và tương tác thời gian thực vượt trội:
 
-### 10.1. Linh vật Mascot Hoạt họa & Kéo thả Tự do (Interactive Draggable Mascot)
+### 14.1. Linh vật Mascot Hoạt họa & Kéo thả Tự do (Interactive Draggable Mascot)
 - **Hoạt ảnh Alpha WebM:** Chú linh vật ngọn lửa Mascot cử động sinh động với nền trong suốt (Alpha Channel), vẫy tay và thở nhẹ nhàng theo nhịp.
 - **Kéo thả tự do (Draggable):** Người dùng có thể nhấn giữ chuột trái để kéo chú mascot đến bất kỳ vị trí thuận tiện nào trên màn hình laptop/máy tính. Tọa độ được tự động lưu lại vào `localStorage` (`flare_mascot_pos`), giúp giữ nguyên vị trí ở các lần truy cập sau.
 - **Bong bóng chào & Gợi ý nhanh (Dynamic Suggestion Pills):** Tự động hiển thị các câu hỏi gợi ý phù hợp nhất với vai trò tài khoản hiện tại, hỗ trợ bấm 1-chạm để hỏi ngay.
 
-### 10.2. Ra lệnh bằng Giọng nói Tiếng Việt (Voice-to-Action)
+### 14.2. Ra lệnh bằng Giọng nói Tiếng Việt (Voice-to-Action)
 - **Tích hợp Web Speech API:** Tự động nhận diện giọng nói tiếng Việt chuẩn xác (`vi-VN`) trực tiếp trên trình duyệt mà không cần cài thêm plugin ngoài.
 - **Nút Mic thu âm & Sóng âm trực quan:** Nút microphone chuyên dụng (`flare-btn-mic`) đi kèm hiệu ứng sóng âm nhấp nháy 4 cột thời gian thực (`flare-voice-wave`) khi đang lắng nghe.
 - **Realtime Voice Transcript & Auto-Submit:** Tự động phiên âm giọng nói hiển thị trực tiếp vào ô nhập liệu và kích hoạt gửi lệnh ngay sau khi người dùng dứt câu (~350ms).
 
-### 10.3. Hiệu ứng Chữ Đánh máy Streaming (Typewriter Streaming Text)
+### 14.3. Hiệu ứng Chữ Đánh máy Streaming (Typewriter Streaming Text)
 - **Streaming từng ký tự:** Nội dung câu trả lời của trợ lý ảo xuất hiện tuần tự mượt mà theo phong cách máy đánh chữ (Typewriter) đi kèm con trỏ nhấp nháy (`flare-cursor`), mang lại cảm giác phản hồi tự nhiên, sống động như đang trò chuyện với chuyên gia thật.
 - **Tốc độ gõ thích ứng (Adaptive Speed):** Tự động điều chỉnh tốc độ nhảy chữ dựa trên độ dài đoạn phản hồi, tối ưu hóa thời gian chờ đợi.
 - **Tính năng Instant Skip (Click-to-Skip):** Người dùng có thể click trực tiếp vào bong bóng tin nhắn bất kỳ lúc nào để bỏ qua hiệu ứng đánh máy và hiển thị trọn vẹn toàn bộ câu trả lời ngay lập tức.
 
-### 10.4. Trợ lý Điều khiển Giao diện Hai chiều (Actionable AI Co-pilot)
+### 14.4. Trợ lý Điều khiển Giao diện Hai chiều (Actionable AI Co-pilot)
 Flare AI không dừng lại ở việc đọc tài liệu thụ động mà có khả năng **trực tiếp điều khiển các chức năng trên giao diện Web FLARE**:
 - **Tự động thêm Camera IP (`ADD_CAMERA`):** Bóc tách thông minh địa chỉ IP/URL, vị trí phòng và tên camera từ câu nói/câu hỏi của người dùng (ví dụ: *"Thêm camera IP 192.168.1.50 vào phòng ngủ"*), tự động chuyển sang tab Camera, mở modal và điền sẵn toàn bộ tham số vào ô nhập liệu.
 - **Kích hoạt luồng Webcam (`TOGGLE_WEBCAM`):** Tự động chuyển sang màn hình Webcam trực tiếp và bật camera laptop giám sát theo khẩu lệnh.
 - **Điều hướng tab tức thời (`NAVIGATE`):** Chuyển đổi giữa các phân hệ `videos`, `realtime`, `cameras`, `profile`, `events` theo yêu cầu.
 - **Thẻ hành động tương tác (Action Card):** Xuất hiện nút bấm tương tác trực quan `⚡ Thao tác hệ thống` ngay dưới bong bóng chat, cho phép người dùng click thực thi lại bất kỳ lúc nào.
 
-### 10.5. Phân quyền tri thức & Bảo mật cách ly lịch sử
+### 14.5. Phân quyền tri thức & Bảo mật cách ly lịch sử
 - **Khách vãng lai (`guest`):** Được tư vấn kỹ năng an toàn PCCC, hướng dẫn thoát nạn nhà cao tầng, cách dùng bình chữa cháy CO2/bột và gọi số khẩn cấp 114 theo quy chuẩn C07 Bộ Công an. Lịch sử chat được lưu tạm trên RAM, **tự động xóa trắng khi F5 hoặc Đăng xuất** để bảo vệ quyền riêng tư.
 - **Tài khoản đăng nhập (`user`, `admin_ops`, `admin_model`):** Nhận hướng dẫn riêng theo thẩm quyền (hướng dẫn kết nối Bot Zalo, biến điện thoại Android/iOS thành camera IP, tra cứu IP camera CCTV...), lịch sử chat được lưu trữ riêng biệt theo `userId` trong trình duyệt (`localStorage`), không bị rò rỉ giữa các tài khoản.
 - **Bảo mật phân quyền 2 lớp:**
@@ -549,24 +606,32 @@ Real_Time_Smoke_Fire_Detection_YOLO/
 │   │   ├── styles.css           # Design Tokens & Stylesheet Dark/Light Theme
 │   │   └── types.ts             # Định nghĩa kiểu dữ liệu TypeScript
 │   ├── Dockerfile               # Multi-stage Dockerfile cho Frontend
-│   ├── nginx.conf               # Cấu hình Nginx reverse proxy API & WebSocket
+│   ├── nginx.conf               # Cấu hình Nginx reverse proxy API, WebSocket & Chatbot (/chatbot-api/)
 │   ├── package.json
 │   └── vite.config.ts
 ├── models/
-│   └── final_sfd_yolo11n/       # Checkpoint khởi đầu và metadata mô hình Baseline
+│   └── final_sfd_yolo11n/
+│       ├── best.pt              # Trọng số YOLO11n baseline
+│       └── data.yaml            # Cấu hình lớp (0: smoke, 1: fire)
+├── notebooks/
+│   └── model_training/
+│       └── smoke-fire-detection-yolo11n-final.ipynb # Notebook train & đánh giá chính
+├── assets/
+│   └── demo/                    # Ảnh giao diện thực tế & video dự đoán minh họa README
 ├── data/
 │   └── test_benchmark/          # Cấu trúc thư mục Golden Test Set kiểm định đối soát
-├── docker-compose.yml           # Khởi chạy 1 lệnh cụm Frontend, Backend và Worker
+├── scripts/
+│   └── setup-cloudflare-tunnel.ps1 # Thiết lập Cloudflare Named Tunnel 1 lần cho flareai.live
+├── docker-compose.yml           # Khởi chạy 1 lệnh cụm Frontend, Backend, Worker, Chatbot và Cloudflared
 ├── .dockerignore                # Loại trừ file nhạy cảm và cache khi đóng gói Docker
 ├── .env.example                 # Mẫu cấu hình biến môi trường
-├── .gitignore                   # Quy tắc loại trừ tệp nhạy cảm và checkpoint nặng
+├── .gitignore                   # Loại trừ báo cáo cá nhân, dữ liệu runtime, checkpoint phụ và key nhạy cảm
 └── README.md                    # Tài liệu kỹ thuật chính của dự án
 ```
 
 ---
 
-## 📜 17. Giấy phép & Tác giả
+## 📜 17. Tác giả & Thông tin Đồ án
 
-- **Đồ án Khóa luận tốt nghiệp:** Hệ thống phát hiện hỏa hoạn thời gian thực bằng YOLO11 kết hợp MLOps và Trợ lý AI PCCC (Real-Time Smoke & Fire Detection System).
-- **Tác giả:** Nguyễn Thanh Quyền
-- **Giấy phép:** [MIT License](LICENSE)
+- **Đồ án Khóa luận tốt nghiệp:** Ứng dụng mô hình YOLO và chiến lược tối ưu hóa dữ liệu trong xây dựng hệ thống cảnh báo hỏa hoạn thời gian thực (FLARE).
+- **Tác giả:** Nguyễn Thanh Quyền — Khoa Công nghệ Thông tin, Trường ĐH Công nghiệp TP.HCM (IUH).

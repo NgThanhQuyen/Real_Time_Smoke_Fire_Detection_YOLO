@@ -8,21 +8,25 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - APP_ORIGIN=${APP_ORIGIN:-http://localhost,http://localhost:80,http://127.0.0.1,http://127.0.0.1:80,http://localhost:5173}
+      - APP_ORIGIN=${APP_ORIGIN:-http://localhost,http://localhost:80,http://127.0.0.1,http://127.0.0.1:80,http://localhost:5173,https://flareai.live,https://www.flareai.live}
       - API_ORIGIN=${API_ORIGIN:-http://localhost:8000,http://backend:8000}
-      - PUBLIC_API_ORIGIN=${PUBLIC_API_ORIGIN:-}
+      - PUBLIC_API_ORIGIN=${PUBLIC_API_ORIGIN:-https://flareai.live}
       - APP_ENCRYPTION_KEY=${APP_ENCRYPTION_KEY:-}
       - MAX_VIDEO_SECONDS=${MAX_VIDEO_SECONDS:-30}
       - MAX_VIDEO_BYTES=${MAX_VIDEO_BYTES:-52428800}
       - MODEL_IMAGE_SIZE=${MODEL_IMAGE_SIZE:-640}
-      - DETECTION_CONFIDENCE=${DETECTION_CONFIDENCE:-0.25}
-      - DETECTION_IOU=${DETECTION_IOU:-0.6}
+      - DETECTION_CONFIDENCE=${DETECTION_CONFIDENCE:-0.35}
+      - DETECTION_IOU=${DETECTION_IOU:-0.5}
       - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-}
       - MLFLOW_TRACKING_USERNAME=${MLFLOW_TRACKING_USERNAME:-}
       - MLFLOW_TRACKING_PASSWORD=${MLFLOW_TRACKING_PASSWORD:-}
+      - KAGGLE_USERNAME=${KAGGLE_USERNAME:-}
+      - KAGGLE_KEY=${KAGGLE_KEY:-}
+      - KAGGLE_API_TOKEN=${KAGGLE_API_TOKEN:-}
     volumes:
       - flare-runtime:/app/runtime
       - ./models:/app/models:ro
+      - ./data:/app/data
     networks:
       - flare-network
 
@@ -36,22 +40,44 @@ services:
     healthcheck:
       disable: true
     environment:
-      - APP_ORIGIN=${APP_ORIGIN:-http://localhost,http://localhost:80,http://127.0.0.1,http://127.0.0.1:80}
+      - APP_ORIGIN=${APP_ORIGIN:-http://localhost,http://localhost:80,http://127.0.0.1,http://127.0.0.1:80,https://flareai.live,https://www.flareai.live}
       - API_ORIGIN=${API_ORIGIN:-http://backend:8000}
+      - PUBLIC_API_ORIGIN=${PUBLIC_API_ORIGIN:-https://flareai.live}
       - APP_ENCRYPTION_KEY=${APP_ENCRYPTION_KEY:-}
       - MAX_VIDEO_SECONDS=${MAX_VIDEO_SECONDS:-30}
       - MAX_VIDEO_BYTES=${MAX_VIDEO_BYTES:-52428800}
       - MODEL_IMAGE_SIZE=${MODEL_IMAGE_SIZE:-640}
-      - DETECTION_CONFIDENCE=${DETECTION_CONFIDENCE:-0.25}
-      - DETECTION_IOU=${DETECTION_IOU:-0.6}
+      - DETECTION_CONFIDENCE=${DETECTION_CONFIDENCE:-0.35}
+      - DETECTION_IOU=${DETECTION_IOU:-0.5}
       - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-}
       - MLFLOW_TRACKING_USERNAME=${MLFLOW_TRACKING_USERNAME:-}
       - MLFLOW_TRACKING_PASSWORD=${MLFLOW_TRACKING_PASSWORD:-}
+      - KAGGLE_USERNAME=${KAGGLE_USERNAME:-}
+      - KAGGLE_KEY=${KAGGLE_KEY:-}
+      - KAGGLE_API_TOKEN=${KAGGLE_API_TOKEN:-}
     volumes:
       - flare-runtime:/app/runtime
       - ./models:/app/models:ro
+      - ./data:/app/data
     depends_on:
       - backend
+    networks:
+      - flare-network
+
+  chatbot:
+    build:
+      context: ${CHATBOT_DIR:-../../Project/LOCAL-RAG}
+      dockerfile: Dockerfile
+    container_name: flare-chatbot
+    restart: unless-stopped
+    env_file:
+      - ${CHATBOT_ENV_FILE:-../../Project/LOCAL-RAG/.env}
+    environment:
+      - CORS_ORIGINS=${CHATBOT_CORS_ORIGINS:-*}
+    volumes:
+      - ${CHATBOT_DIR:-../../Project/LOCAL-RAG}/src:/app/src
+      - ${CHATBOT_DIR:-../../Project/LOCAL-RAG}/data/raw:/app/data/raw
+      - ${CHATBOT_DIR:-../../Project/LOCAL-RAG}/data/processed:/app/data/processed
     networks:
       - flare-network
 
@@ -65,6 +91,19 @@ services:
       - "${PORT:-80}:80"
     depends_on:
       - backend
+      - chatbot
+    networks:
+      - flare-network
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: flare-cloudflared
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--config", "/home/nonroot/.cloudflared/config.yml", "run"]
+    volumes:
+      - ./runtime/cloudflared:/home/nonroot/.cloudflared:ro
+    depends_on:
+      - frontend
     networks:
       - flare-network
 

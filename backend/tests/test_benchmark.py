@@ -4,10 +4,44 @@ import tempfile
 from pathlib import Path
 
 from backend.app.benchmark_service import (
+    BENCHMARK_CONF,
+    BENCHMARK_IMAGE_SIZE,
+    BENCHMARK_IOU,
     compare_benchmarks_metrics,
     ensure_dataset_yaml,
     get_dataset_status,
 )
+
+
+def test_benchmark_eval_constants_match_kaggle():
+    assert BENCHMARK_IMAGE_SIZE == 640
+    assert BENCHMARK_CONF == 0.001
+    assert BENCHMARK_IOU == 0.5
+
+
+def test_extract_initial_model_metadata_from_new_summary():
+    from backend.app.bootstrap import extract_initial_model_metadata
+
+    summary = {
+        "nms_iou_main": 0.5,
+        "training": {"imgsz": 640},
+        "evaluation": {
+            "test": {
+                "overall": {
+                    "precision": 0.791,
+                    "recall": 0.744,
+                    "mAP50": 0.7973,
+                    "mAP50_95": 0.4595,
+                }
+            }
+        },
+    }
+    metrics, config = extract_initial_model_metadata(summary)
+    assert metrics["mAP50"] == 0.7973
+    assert metrics["mAP50-95"] == 0.4595
+    assert metrics["precision"] == 0.791
+    assert metrics["recall"] == 0.744
+    assert config == {"imgsz": 640, "iou": 0.5}
 
 
 def test_dataset_status_detection():
@@ -31,6 +65,22 @@ def test_ensure_dataset_yaml(tmp_path: Path):
     assert "khoi" in content
     assert "lua" in content
     assert "test: \"images\"" in content
+
+
+def test_get_dataset_paths_ignores_gitkeep(tmp_path: Path, monkeypatch):
+    import backend.app.benchmark_service as bs
+
+    monkeypatch.setattr(bs, "BENCHMARK_DIR", tmp_path)
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    (images_dir / ".gitkeep").write_text("", encoding="utf-8")
+
+    nested_images = tmp_path / "test" / "images"
+    nested_images.mkdir(parents=True)
+    (nested_images / "sample.jpg").write_bytes(b"fake")
+
+    paths = bs.get_dataset_paths()
+    assert paths["images"] == nested_images
 
 
 def test_compare_benchmarks_metrics_improved():

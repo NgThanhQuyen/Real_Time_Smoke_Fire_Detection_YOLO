@@ -18,6 +18,8 @@ from .config import ROOT, RUNTIME, runtime_file, settings
 from .models import AuditLog, ModelVersion, RealtimeSession, VideoJob, new_id, utcnow
 from .serializers import model_data
 
+FEEDBACK_BUNDLE_EXPERIMENT = "FLARE_Feedback_Bundles"
+
 
 def setup_mlflow_env() -> bool:
     """Thiết lập biến môi trường để MLflow Client xác thực với DagsHub."""
@@ -95,7 +97,9 @@ def list_remote_runs(db: Session, max_results: int = 20) -> list[dict[str, Any]]
     if not experiments:
         return []
 
-    exp_ids = [exp.experiment_id for exp in experiments]
+    exp_ids = [exp.experiment_id for exp in experiments if exp.name != FEEDBACK_BUNDLE_EXPERIMENT]
+    if not exp_ids:
+        return []
     try:
         runs = client.search_runs(
             experiment_ids=exp_ids,
@@ -133,6 +137,45 @@ def list_remote_runs(db: Session, max_results: int = 20) -> list[dict[str, Any]]
             "is_imported": run_name in existing_names,
         })
     return results
+
+
+def upload_feedback_bundle(zip_path: Path, feedback_count: int) -> str:
+    """Tải file ZIP dữ liệu feedback lên DagsHub MLflow để Kaggle Kernel tải về (<1MB notebook limit)."""
+    client = get_client()
+    temp_dir = Path(tempfile.mkdtemp(dir=str(RUNTIME / "tmp")))
+    try:
+        exp = client.get_experiment_by_name(FEEDBACK_BUNDLE_EXPERIMENT)
+        exp_id = exp.experiment_id if exp else client.create_experiment(FEEDBACK_BUNDLE_EXPERIMENT)
+        staged_zip = temp_dir / "feedback_dataset.zip"
+        shutil.copy2(zip_path, staged_zip)
+        run = client.create_run(
+            experiment_id=exp_id,
+            tags={
+                "mlflow.runName": f"feedback_bundle_{int(datetime.now(timezone.utc).timestamp())}",
+                "purpose": "kaggle_retrain_bundle",
+                "feedback_count": str(feedback_count),
+            },
+        )
+        run_id = run.info.run_id
+        try:
+            client.log_artifact(run_id, str(staged_zip), artifact_path="feedback_bundle")
+            client.set_terminated(run_id, status="FINISHED")
+        except Exception:
+            try:
+                client.set_terminated(run_id, status="FAILED")
+            except Exception:
+                pass
+            raise
+        return run_id
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Không thể tải gói dữ liệu phản hồi lên DagsHub MLflow: {exc}",
+        )
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def import_run_model(

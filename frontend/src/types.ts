@@ -95,6 +95,7 @@ export type AdminEvent = AlertEvent & {
   contact: { full_name: string | null; phone: string | null; address: string | null };
   notification_status: string;
   evidence_url: string | null;
+  reported_feedback_status?: string | null;
 };
 
 export type RealtimeEvent = {
@@ -280,6 +281,7 @@ export type CameraItem = {
   stream_url: string;
   snapshot_url: string;
   enabled: boolean;
+  rotation: number;
   created_at: string;
   updated_at: string;
 };

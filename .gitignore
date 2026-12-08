@@ -21,36 +21,37 @@ runtime/
 *.sqlite
 *.sqlite3
 
-# Agent skills & assistant tooling
+# Agent skills, assistant tooling, local workspace & personal docs
 .agents/
 .gemini/
 AGENTS.md
 codex.md
 PROJECT_CONTEXT.md
-docs/*
-!docs/thiet-ke-he-thong.md
-!docs/bao-cao-tien-do-slides.md
+projects/
+docs/
+reports/
 *_NOTES.md
 *_SUMMARY.md
 PERSONAL_*.md
 TODO.md
 notes.md
 
-# Báo cáo cá nhân & Tài liệu văn phòng
-reports/*
-!reports/homepage.png
+# Office artifacts
 *.pptx
 *.docx
 *.xlsx
 *.pdf
-reports/*.pptx
-reports/*.docx
-reports/*.xlsx
-reports/*.pdf
+
+# Notebooks: keep only the main final training notebook
+notebooks/*
+!notebooks/model_training/
+notebooks/model_training/*
+!notebooks/model_training/smoke-fire-detection-yolo11n-final.ipynb
 
 # Build outputs, temp & caches
 __pycache__/
 *.pyc
+*.cache
 .pytest_cache/
 frontend/dist/
 frontend/*.tsbuildinfo
@@ -61,18 +62,22 @@ tmp/
 temp/
 Ultralytics/
 runs/
-reports/.build/
 *.zip
 
-# Model Checkpoints & Large Artifacts
-best.pt
+# Model Checkpoints: keep only final_sfd_yolo11n/best.pt and data.yaml
+models/*
+!models/final_sfd_yolo11n/
+models/final_sfd_yolo11n/*
+!models/final_sfd_yolo11n/best.pt
+!models/final_sfd_yolo11n/data.yaml
 *.pt
 !models/final_sfd_yolo11n/best.pt
 *.pth
 *.onnx
 
-# Video media
+# Video media: keep only the README prediction showcase video
 *.mp4
+!assets/demo/video_du_doan.mp4
 *.avi
 *.mov
 *.mkv

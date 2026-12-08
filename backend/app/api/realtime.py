@@ -36,7 +36,7 @@ except Exception:
 import cv2
 import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy import select
 
 from ..config import runtime_file, settings
@@ -49,6 +49,7 @@ from ..models import (
 from ..public_media import create_public_media_url
 from ..security import SESSION_COOKIE, decrypt_secret
 from ..zalo import realtime_notification_text, send_alert
+from ..inference.media import draw_evidence_boxes
 from ..inference.realtime_events import RealtimeEventTracker
 from ..inference.video import model_file
 
@@ -136,10 +137,11 @@ def predict_frame(model, payload: bytes) -> dict:
     if not payload or len(payload) > MAX_FRAME_BYTES:
         raise ValueError("Khung hình vượt giới hạn dung lượng")
     with Image.open(io.BytesIO(payload)) as image:
-        width, height = image.size
+        transposed = ImageOps.exif_transpose(image)
+        width, height = transposed.size
         if width <= 0 or height <= 0 or width * height > MAX_FRAME_PIXELS:
             raise ValueError("Kích thước khung hình không hợp lệ")
-        frame = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
+        frame = cv2.cvtColor(np.asarray(transposed.convert("RGB")), cv2.COLOR_RGB2BGR)
     with inference_slot(blocking=False):
         result = model.predict(
             frame,
@@ -165,46 +167,34 @@ def predict_frame(model, payload: bytes) -> dict:
 def save_webcam_evidence(
     payload: bytes, detections: list[dict], relative_path: str | None = None
 ) -> str:
-    """Lưu ảnh webcam có box; mặc định dùng đường dẫn tạm phục vụ gửi Zalo."""
-    frame = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if frame is None:
-        raise ValueError("Không giải mã được khung webcam để gửi ảnh cảnh báo")
+    """Lưu ảnh webcam/camera có box và nhãn tiếng Việt; khi lưu sự kiện còn giữ kèm bản _raw sạch."""
+    from ..inference.media import encode_clean_jpeg, raw_evidence_relative_path
 
-    height, width = frame.shape[:2]
-    scale = max(0.5, min(width / 960, 1.0))
-    for detection in detections:
-        x1, y1, x2, y2 = [round(value) for value in detection["xyxy"]]
-        class_id = int(detection["class_id"])
-        label = ("LỬA" if class_id == 1 else "KHÓI") + f" {float(detection['confidence']):.0%}"
-        color = (0, 0, 255) if class_id == 1 else (255, 150, 0)
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color, max(2, round(2 * scale)))
-        (text_width, text_height), baseline = cv2.getTextSize(
-            label,
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55 * scale,
-            max(1, round(2 * scale)),
-        )
-        text_top = max(0, y1 - text_height - baseline - 6)
-        cv2.rectangle(frame, (x1, text_top), (x1 + text_width + 8, y1), color, -1)
-        cv2.putText(
-            frame,
-            label,
-            (x1 + 4, max(text_height, y1 - baseline - 3)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55 * scale,
-            (255, 255, 255),
-            max(1, round(2 * scale)),
-            cv2.LINE_AA,
-        )
-
-    encoded_ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
-    if not encoded_ok:
-        raise OSError("Không mã hóa được ảnh minh chứng webcam")
+    rendered = draw_evidence_boxes(payload, detections)
+    is_persisted_event = bool(relative_path)
     relative_path = relative_path or f"tmp/zalo_evidence/{new_id()}.jpg"
     target = runtime_file(relative_path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(encoded.tobytes())
+    target.write_bytes(rendered)
+    if is_persisted_event:
+        raw_target = runtime_file(raw_evidence_relative_path(relative_path))
+        raw_target.parent.mkdir(parents=True, exist_ok=True)
+        raw_target.write_bytes(encode_clean_jpeg(payload))
     return relative_path
+
+
+def resolve_realtime_feedback_source(evidence_rel: str, path_resolver=None):
+    """Ưu tiên trả về ảnh khung hình sạch (_raw) cho feedback; fallback ảnh minh chứng cũ nếu thiếu."""
+    from ..inference.media import raw_evidence_relative_path
+
+    resolve = path_resolver or runtime_file
+    raw_file = resolve(raw_evidence_relative_path(evidence_rel))
+    if raw_file.is_file():
+        return raw_file
+    boxed_file = resolve(evidence_rel)
+    if boxed_file.is_file():
+        return boxed_file
+    return None
 
 
 @router.websocket("/api/realtime")

@@ -55,12 +55,12 @@ def get_kaggle_client():
     if token:
         os.environ["KAGGLE_API_TOKEN"] = token
 
-    import kaggle
-
-    api = kaggle.KaggleApi()
     try:
+        import kaggle
+
+        api = kaggle.KaggleApi()
         api.authenticate()
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Xác thực Kaggle API thất bại: {exc}",
@@ -180,14 +180,16 @@ def build_feedback_bundle(db: Session) -> dict[str, Any]:
         "count": len(manifest),
         "manifest": manifest,
         "zip_b64": b64_str,
+        "zip_path": str(local_zip),
         "zip_size_kb": round(len(zip_bytes) / 1024, 1),
     }
 
 
 def generate_retrain_notebook_content(
-    feedback_b64: str,
+    feedback_b64: str = "",
     epochs: int = 25,
     run_tag: str = "",
+    feedback_run_id: str = "",
 ) -> str:
     """Tạo cấu trúc JSON của Jupyter Notebook hoàn chỉnh để chạy trên Kaggle."""
     mlflow_user = settings.mlflow_tracking_username or os.getenv("MLFLOW_TRACKING_USERNAME", "")
@@ -203,6 +205,45 @@ def generate_retrain_notebook_content(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Chưa cấu hình MLFLOW_TRACKING_USERNAME hoặc MLFLOW_TRACKING_PASSWORD trong file .env để đồng bộ kết quả lên DagsHub.",
         )
+
+    feedback_source_cell_lines = (
+        [
+            "# 2. Thiết lập DagsHub MLflow và tải gói dữ liệu Feedback\n",
+            f'os.environ["MLFLOW_TRACKING_USERNAME"] = "{mlflow_user}"\n',
+            f'os.environ["MLFLOW_TRACKING_PASSWORD"] = "{mlflow_pass}"\n',
+            f'mlflow.set_tracking_uri("{mlflow_uri}")\n',
+            "\n",
+            f'FEEDBACK_RUN_ID = "{feedback_run_id}"\n',
+            "WORK_DIR = Path('/kaggle/working')\n",
+            "FEEDBACK_DIR = WORK_DIR / 'feedback_dataset'\n",
+            "FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)\n",
+            "\n",
+            "print('Đang tải gói dữ liệu Feedback từ DagsHub MLflow...')\n",
+            "fb_zip = mlflow.artifacts.download_artifacts(run_id=FEEDBACK_RUN_ID, artifact_path='feedback_bundle/feedback_dataset.zip', dst_path=str(WORK_DIR))\n",
+            "with zipfile.ZipFile(fb_zip) as z:\n",
+            "    z.extractall(FEEDBACK_DIR)\n",
+            "\n",
+            "fb_images = list((FEEDBACK_DIR / 'images').glob('*.*'))\n",
+            "fb_labels = list((FEEDBACK_DIR / 'labels').glob('*.txt'))\n",
+            "print(f'✅ Đã tải & giải nén thành công {len(fb_images)} ảnh và {len(fb_labels)} file nhãn feedback!')\n",
+        ]
+        if feedback_run_id
+        else [
+            "# 2. Giải nén tập dữ liệu Feedback được Web đóng gói tự động\n",
+            f'FEEDBACK_B64 = "{feedback_b64}"\n',
+            "WORK_DIR = Path('/kaggle/working')\n",
+            "FEEDBACK_DIR = WORK_DIR / 'feedback_dataset'\n",
+            "FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)\n",
+            "\n",
+            "zip_data = base64.b64decode(FEEDBACK_B64)\n",
+            "with zipfile.ZipFile(io.BytesIO(zip_data)) as z:\n",
+            "    z.extractall(FEEDBACK_DIR)\n",
+            "\n",
+            "fb_images = list((FEEDBACK_DIR / 'images').glob('*.*'))\n",
+            "fb_labels = list((FEEDBACK_DIR / 'labels').glob('*.txt'))\n",
+            "print(f'✅ Đã giải nén thành công {len(fb_images)} ảnh và {len(fb_labels)} file nhãn feedback!')\n",
+        ]
+    )
 
     cells = [
         {
@@ -238,21 +279,7 @@ def generate_retrain_notebook_content(
             "execution_count": None,
             "metadata": {},
             "outputs": [],
-            "source": [
-                "# 2. Giải nén tập dữ liệu Feedback được Web đóng gói tự động\n",
-                f'FEEDBACK_B64 = "{feedback_b64}"\n',
-                "WORK_DIR = Path('/kaggle/working')\n",
-                "FEEDBACK_DIR = WORK_DIR / 'feedback_dataset'\n",
-                "FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)\n",
-                "\n",
-                "zip_data = base64.b64decode(FEEDBACK_B64)\n",
-                "with zipfile.ZipFile(io.BytesIO(zip_data)) as z:\n",
-                "    z.extractall(FEEDBACK_DIR)\n",
-                "\n",
-                "fb_images = list((FEEDBACK_DIR / 'images').glob('*.*'))\n",
-                "fb_labels = list((FEEDBACK_DIR / 'labels').glob('*.txt'))\n",
-                "print(f'✅ Đã giải nén thành công {len(fb_images)} ảnh và {len(fb_labels)} file nhãn feedback!')\n",
-            ],
+            "source": feedback_source_cell_lines,
         },
         {
             "cell_type": "code",
@@ -411,6 +438,7 @@ def generate_retrain_notebook_content(
                 f"run_name = f'retrain_yolo11n_{{timestamp}}'\n",
                 "print(f'Đang đẩy mô hình {{run_name}} lên DagsHub MLflow...')\n",
                 "\n",
+                "mlflow.set_experiment('FLARE_Smoke_Fire_YOLO11n')\n",
                 "with mlflow.start_run(run_name=run_name):\n",
                 "    mlflow.log_params({\n",
                 "        'epochs': EPOCHS,\n",
@@ -471,23 +499,29 @@ def trigger_kaggle_retrain(
             detail=f"Đang có đợt huấn luyện lại đang chạy (ID: {existing_running.id[:8]}, Kaggle: {existing_running.kaggle_status})",
         )
 
-    # 2. Đóng gói dữ liệu feedback
+    # 2. Đóng gói dữ liệu feedback & xác thực Kaggle trước khi đẩy artifact
     bundle = build_feedback_bundle(db)
+    api = get_kaggle_client()
 
-    # 3. Sinh nội dung notebook với dữ liệu feedback đã nhúng
+    # 3. Tải file ZIP feedback lên DagsHub MLflow để giữ kích thước notebook < 1MB (tránh lỗi 400 của Kaggle)
+    from .mlflow_service import upload_feedback_bundle
+
+    feedback_run_id = upload_feedback_bundle(Path(bundle["zip_path"]), bundle["count"])
+
+    # 4. Sinh nội dung notebook nhẹ (< 20KB) tham chiếu tới artifact feedback trên MLflow
     notebook_json = generate_retrain_notebook_content(
-        feedback_b64=bundle["zip_b64"],
         epochs=epochs,
         run_tag=f"retrain_{int(time.time())}",
+        feedback_run_id=feedback_run_id,
     )
 
-    # 4. Lưu notebook cục bộ vào notebooks/model_training/
+    # 5. Lưu notebook cục bộ vào notebooks/model_training/
     nb_dir = ROOT / "notebooks" / "model_training"
     nb_dir.mkdir(parents=True, exist_ok=True)
     nb_path = nb_dir / "smoke-fire-retrain-yolo11n.ipynb"
     nb_path.write_text(notebook_json, encoding="utf-8")
 
-    # 5. Chuẩn bị thư mục tạm để gọi Kaggle API kernels_push
+    # 6. Chuẩn bị thư mục tạm để gọi Kaggle API kernels_push
     kaggle_user = os.getenv("KAGGLE_USERNAME")
     kernel_slug = f"{kaggle_user}/{KAGGLE_KERNEL_SLUG}"
 
@@ -513,15 +547,20 @@ def trigger_kaggle_retrain(
         }
         (temp_path / "kernel-metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
-        api = get_kaggle_client()
         try:
             logger.info("Đang đẩy notebook lên Kaggle Kernel: %s", kernel_slug)
             api.kernels_push(str(temp_path))
         except Exception as exc:
-            logger.exception("Kaggle kernels_push thất bại: %s", exc)
+            err_detail = str(exc)
+            resp = getattr(exc, "response", None)
+            if resp is not None:
+                body = (getattr(resp, "text", "") or "").strip()
+                if body:
+                    err_detail = f"{err_detail} — {body[:300]}"
+            logger.exception("Kaggle kernels_push thất bại: %s", err_detail)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Không thể khởi chạy kernel trên Kaggle: {exc}",
+                detail=f"Không thể khởi chạy kernel trên Kaggle: {err_detail}",
             )
 
     # 6. Tạo bản ghi RetrainRun trong CSDL

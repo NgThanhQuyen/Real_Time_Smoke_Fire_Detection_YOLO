@@ -21,8 +21,19 @@ logger = logging.getLogger(__name__)
 BENCHMARK_DIR = ROOT / "data" / "test_benchmark"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
+# Tham số chuẩn khoa học khớp 100% với quy trình đánh giá trên Kaggle / DagsHub (COCO/Ultralytics)
+BENCHMARK_IMAGE_SIZE = 640
+BENCHMARK_CONF = 0.001
+BENCHMARK_IOU = 0.5
+
 _BENCHMARK_LOCK = threading.Lock()
 _ACTIVE_BENCHMARKS: set[str] = set()
+
+
+def _has_images(directory: Path) -> bool:
+    if not directory.is_dir():
+        return False
+    return any(p.is_file() and p.suffix.lower() in IMAGE_EXTS for p in directory.iterdir())
 
 
 def get_dataset_paths() -> dict[str, Path]:
@@ -32,10 +43,10 @@ def get_dataset_paths() -> dict[str, Path]:
     labels_dir = BENCHMARK_DIR / "labels"
 
     # Kiểm tra cấu trúc lồng test/images nếu người dùng giải nén dạng Roboflow/Kaggle
-    if not any(images_dir.glob("*.*")):
+    if not _has_images(images_dir):
         nested_images = BENCHMARK_DIR / "test" / "images"
         nested_labels = BENCHMARK_DIR / "test" / "labels"
-        if nested_images.is_dir() and any(nested_images.glob("*.*")):
+        if _has_images(nested_images):
             images_dir = nested_images
             labels_dir = nested_labels
 
@@ -53,14 +64,25 @@ def ensure_dataset_yaml(images_dir: Path, yaml_path: Path, class_names: dict[int
     if not class_names:
         class_names = {0: "khoi", 1: "lua"}
     names_block = "\n".join(f"  {k}: {v}" for k, v in sorted(class_names.items()))
+    target_path_line = f'path: "{images_dir.parent.as_posix()}"'
     content = f"""# Cấu hình tự động sinh cho bộ kiểm định Golden Test
-path: "{images_dir.parent.as_posix()}"
+{target_path_line}
 train: "{images_dir.name}"
 val: "{images_dir.name}"
 test: "{images_dir.name}"
 names:
 {names_block}
 """
+    if yaml_path.is_file():
+        try:
+            old_content = yaml_path.read_text(encoding="utf-8")
+            if target_path_line not in old_content:
+                # Xóa labels.cache khi chuyển môi trường (Windows <-> Docker Linux) để tránh lệch đường dẫn ảnh
+                for cache_candidate in (images_dir.parent / "labels.cache", BENCHMARK_DIR / "labels.cache"):
+                    if cache_candidate.is_file():
+                        cache_candidate.unlink(missing_ok=True)
+        except OSError:
+            pass
     yaml_path.write_text(content, encoding="utf-8")
     return yaml_path
 
@@ -162,13 +184,13 @@ def execute_benchmark_task(benchmark_id: str, actor_id: str | None = None) -> No
             model = YOLO(str(model_artifact))
             started_time = time.perf_counter()
 
-            # Gọi hàm val chuẩn của Ultralytics
+            # Gọi hàm val theo đúng chuẩn khoa học COCO/Kaggle (conf=0.001, iou=0.5, imgsz=640)
             val_results = model.val(
                 data=str(yaml_path),
                 split="test",
-                imgsz=settings.model_image_size,
-                conf=settings.detection_confidence,
-                iou=settings.detection_iou,
+                imgsz=BENCHMARK_IMAGE_SIZE,
+                conf=BENCHMARK_CONF,
+                iou=BENCHMARK_IOU,
                 device="cpu",
                 verbose=False,
                 save=False,
@@ -227,6 +249,11 @@ def execute_benchmark_task(benchmark_id: str, actor_id: str | None = None) -> No
                 "image_count": status_info["images_count"],
                 "labels_count": status_info["labels_count"],
             },
+            "eval_config": {
+                "imgsz": BENCHMARK_IMAGE_SIZE,
+                "conf": BENCHMARK_CONF,
+                "iou": BENCHMARK_IOU,
+            },
         }
 
         with SessionLocal() as db:
@@ -236,9 +263,9 @@ def execute_benchmark_task(benchmark_id: str, actor_id: str | None = None) -> No
                 run.image_count = status_info["images_count"]
                 run.metrics_summary = metrics_summary
                 run.completed_at = utcnow()
-                # Cập nhật số liệu chuẩn hóa vào ModelVersion nếu model chưa có metrics
+                # Cập nhật số liệu chuẩn hóa vào ModelVersion nếu chưa có metrics hoặc từng cập nhật từ benchmark cũ
                 mv = db.get(ModelVersion, run.model_version_id)
-                if mv and not mv.metrics:
+                if mv and (not mv.metrics or (isinstance(mv.metrics, dict) and "benchmark_id" in mv.metrics)):
                     mv.metrics = {
                         "mAP50": map50_overall,
                         "mAP50-95": map50_95_overall,

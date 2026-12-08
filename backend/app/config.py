@@ -91,6 +91,9 @@ class Settings:
             val = part.strip().rstrip("/")
             if val and val not in origins:
                 origins.append(val)
+        pub = self.public_api_origin.strip().rstrip("/")
+        if pub and pub not in origins:
+            origins.append(pub)
         return origins
 
 

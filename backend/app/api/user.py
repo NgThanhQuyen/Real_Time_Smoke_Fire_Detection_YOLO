@@ -134,7 +134,14 @@ def delete_realtime_session(
         raise HTTPException(status.HTTP_409_CONFLICT, "Dừng webcam trước khi xóa phiên")
     db.delete(session)
     db.commit()
-    remove_media([runtime_file(relative) for relative in [*evidence_paths, *feedback_paths]])
+    from ..inference.media import raw_evidence_relative_path
+
+    evidence_and_raw_paths = [
+        path
+        for relative in evidence_paths
+        for path in (relative, raw_evidence_relative_path(relative))
+    ]
+    remove_media([runtime_file(relative) for relative in [*evidence_and_raw_paths, *feedback_paths]])
     return {"deleted": True}
 
 
@@ -251,14 +258,17 @@ def report_realtime_event(
         raise HTTPException(status.HTTP_409_CONFLICT, "Bạn đã gửi loại phản hồi này cho cảnh báo")
     if payload.type in {"false_negative", "wrong_class"} and payload.expected_class is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cần chọn lớp đúng cho phản hồi này")
+    from .realtime import resolve_realtime_feedback_source
+
     evidence = db.scalar(select(RealtimeEvidence).where(RealtimeEvidence.event_id == event.id).limit(1))
-    if not evidence:
+    source_image = resolve_realtime_feedback_source(evidence.image_path, path_resolver=runtime_file) if evidence else None
+    if source_image is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cảnh báo chưa có ảnh minh chứng để phản hồi")
     feedback_id = new_id()
     relative = f"feedback/{feedback_id}.jpg"
     target = runtime_file(relative)
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(runtime_file(evidence.image_path), target)
+    shutil.copyfile(source_image, target)
     item = Feedback(
         id=feedback_id,
         job_id=None,

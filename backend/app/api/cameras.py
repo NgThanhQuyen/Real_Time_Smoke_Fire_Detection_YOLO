@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import SessionLocal, get_db
+from ..inference.media import MjpegFrameBuffer, extract_mjpeg_boundary, normalize_rotation, orient_image_bytes
 from ..inference.realtime_events import RealtimeEventTracker
 from ..inference.video import model_file
 from ..models import (
@@ -118,6 +119,7 @@ def create_camera(
         stream_url=stream_url,
         snapshot_url=snapshot_url,
         enabled=payload.enabled,
+        rotation=normalize_rotation(payload.rotation),
     )
     db.add(camera)
     db.commit()
@@ -147,6 +149,8 @@ def update_camera(
         camera.snapshot_url = payload.snapshot_url
     if payload.enabled is not None:
         camera.enabled = payload.enabled
+    if payload.rotation is not None:
+        camera.rotation = normalize_rotation(payload.rotation)
 
     camera.updated_at = utcnow()
     db.commit()
@@ -189,7 +193,8 @@ def test_camera_connection(
         with urllib.request.urlopen(req, timeout=3.0) as resp:
             data = resp.read()
         latency_ms = round((time.monotonic() - t0) * 1000)
-        with Image.open(io.BytesIO(data)) as img:
+        oriented = orient_image_bytes(data, rotation=getattr(camera, "rotation", 0))
+        with Image.open(io.BytesIO(oriented)) as img:
             w, h = img.size
         return {
             "ok": True,
@@ -228,13 +233,14 @@ def scan_camera_frame(
     except Exception as exc:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"Không nạp được mô hình AI: {exc}")
 
-    # 2. Tải khung hình mới nhất từ IP Camera
+    # 2. Tải khung hình mới nhất từ IP Camera và chuẩn hóa hướng (EXIF + rotation)
     target_url = camera.snapshot_url or f"{camera.stream_url.rstrip('/')}/shot.jpg"
     t_fetch = time.monotonic()
     try:
         req = urllib.request.Request(target_url, headers={"User-Agent": "FLARE-Safety-Engine/1.0"})
         with urllib.request.urlopen(req, timeout=2.5) as resp:
-            frame_bytes = resp.read()
+            raw_frame_bytes = resp.read()
+        frame_bytes = orient_image_bytes(raw_frame_bytes, rotation=getattr(camera, "rotation", 0))
     except Exception as exc:
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY,
@@ -336,10 +342,11 @@ def scan_camera_frame(
             try:
                 token = decrypt_secret(credential.token_ciphertext)
                 chat_id = decrypt_secret(credential.chat_id_ciphertext)
+                source_label = camera.name if camera.name.lower().startswith("camera") else f"Camera {camera.name}"
                 message = realtime_notification_text(
                     alert.peak_confidences,
                     is_reminder=alert.is_reminder,
-                    source_name=f"Camera {camera.name}",
+                    source_name=source_label,
                     location=camera.location,
                 )
                 image_url = create_public_media_url(evidence_rel) if evidence_saved else None
@@ -401,12 +408,31 @@ async def proxy_camera_stream(
             "Quản trị viên không được phép xem trực tiếp luồng camera của người dùng để bảo vệ quyền riêng tư",
         )
 
+    rotation = normalize_rotation(getattr(camera, "rotation", 0))
+
     async def stream_generator():
         client = httpx.AsyncClient(timeout=None)
         try:
             async with client.stream("GET", camera.stream_url) as response:
+                if rotation == 0:
+                    async for chunk in response.aiter_bytes(chunk_size=16384):
+                        yield chunk
+                    return
+
+                boundary = extract_mjpeg_boundary(response.headers.get("content-type"))
+                frame_buffer = MjpegFrameBuffer(boundary=boundary)
                 async for chunk in response.aiter_bytes(chunk_size=16384):
-                    yield chunk
+                    for raw_jpeg in frame_buffer.feed(chunk):
+                        try:
+                            oriented = orient_image_bytes(raw_jpeg, rotation=rotation, quality=82)
+                        except Exception:
+                            continue
+                        header = (
+                            f"--jpgboundary\r\n"
+                            f"Content-Type: image/jpeg\r\n"
+                            f"Content-Length: {len(oriented)}\r\n\r\n"
+                        ).encode("ascii")
+                        yield header + oriented + b"\r\n"
         except Exception as exc:
             logger.warning("Ngắt luồng proxy camera %s: %s", camera_id, exc)
         finally:

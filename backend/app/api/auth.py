@@ -22,19 +22,28 @@ from .schemas import LoginInput, RegisterInput
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-def set_session_cookie(response: Response, token: str) -> None:
+def _is_https_request(request: Request | None) -> bool:
+    if request is None:
+        return settings.app_origin.strip().startswith("https://")
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if forwarded_proto:
+        return forwarded_proto == "https"
+    return request.url.scheme == "https"
+
+
+def set_session_cookie(response: Response, token: str, request: Request | None = None) -> None:
     response.set_cookie(
         SESSION_COOKIE,
         token,
         httponly=True,
-        secure=settings.app_origin.startswith("https://"),
+        secure=_is_https_request(request),
         samesite="lax",
         path="/",
     )
 
 
 @router.post("/register", status_code=201)
-def register(payload: RegisterInput, response: Response, db: Session = Depends(get_db)):
+def register(payload: RegisterInput, request: Request, response: Response, db: Session = Depends(get_db)):
     username = payload.username.lower()
     if db.scalar(select(User.id).where(User.username == username)):
         raise HTTPException(status.HTTP_409_CONFLICT, "Tên tài khoản đã được sử dụng")
@@ -44,16 +53,16 @@ def register(payload: RegisterInput, response: Response, db: Session = Depends(g
     db.add_all([UserRole(user_id=user.id, role="user"), UserProfile(user_id=user.id)])
     db.commit()
     db.refresh(user)
-    set_session_cookie(response, create_session(db, user))
+    set_session_cookie(response, create_session(db, user), request)
     return user_data(user)
 
 
 @router.post("/login")
-def login(payload: LoginInput, response: Response, db: Session = Depends(get_db)):
+def login(payload: LoginInput, request: Request, response: Response, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.username == payload.username.lower()))
     if not user or not user.active or not verify_password(user.password_hash, payload.password):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Tài khoản hoặc mật khẩu không đúng")
-    set_session_cookie(response, create_session(db, user))
+    set_session_cookie(response, create_session(db, user), request)
     return user_data(user)
 
 
